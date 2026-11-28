@@ -44,6 +44,9 @@ class SimConfig:
     farmer_growth: float = 0.004        # yearly growth rate where there's room
     crop_maturity_years: float = 2500.0 # years for a newly tamed crop to reach full yield (x difficulty)
     latitude_adaptation: float = 0.08   # a crop moved north or south loses this share of its yield per degree
+    short_day_latitude: float = 23.0    # short-day tropical grains (maize, sorghum) breed at full speed to here,
+    short_day_span: float = 12.0        #   slower further from the equator, down over this many degrees
+    short_day_floor: float = 0.15       #   to this share of the speed
 
     # Domestication: chance per year for each suitable, crowded forager cell, before
     # adjusting for how hard the species is to tame and how crowded the cell is.

@@ -53,6 +53,8 @@ KEYS = [sp.key for sp in SPECIES]
 # Sahel); forest, marsh and hills give cover.
 # Animals kept by settled farmers, not herded: their food counts toward farming.
 FARMYARD = ("pig", "fowl")
+# Short-day tropical grains, bred only slowly for the long summer days away from the tropics.
+SHORT_DAY = ("slow_grain", "tropical_grain")
 RAID_OPEN = {"Grassland": 1.0, "Scrubland": 0.4, "Desert": 0.4, "Savanna": 0.3, "Tundra": 0.3,
              "Salt flat": 0.4}
 
@@ -340,6 +342,7 @@ class Farming(System):
         self.n = len(SPECIES)
         self.is_crop = np.array([s.kind == "crop" for s in SPECIES])
         self.farmyard = np.array([s.key in FARMYARD for s in SPECIES])
+        self._short_day = np.array([s.key in SHORT_DAY for s in SPECIES])
         self.food = np.array([s.food for s in SPECIES], np.float32)
         self.difficulty = np.array([s.difficulty for s in SPECIES], np.float32)
         self.area = cell_area_km2(world)
@@ -427,6 +430,9 @@ class Farming(System):
         self.km_per_px = world.grid.km_per_px
         self.dpp = world.grid.dpp
         self.cos_lat = np.maximum(np.cos(np.radians(world.grid.lat[:, 0])), 0.05)
+        # How fast short-day tropical grains can be bred for each latitude (see step).
+        far = np.abs(world.grid.lat) - cfg.short_day_latitude
+        self._day_length_fit = np.clip(1 - far / cfg.short_day_span, cfg.short_day_floor, 1).astype(np.float32)
         self.slope = world.slope_m_per_km.astype(np.float32)
         # Canals transform dry land; where rain already waters the fields they add little.
         # How much a flood's water is worth, by aridity (rain / what could evaporate): all of
@@ -698,7 +704,17 @@ class Farming(System):
         # Slow taming is slow breeding too: maize took ~5,000 years from the first wild
         # teosinte to a staple, wheat and barley ~2,500.
         gains = (1 - np.exp(-dt / (cfg.crop_maturity_years * self.difficulty))).astype(np.float32)
-        _mature_kernel(tamed.ravel(), maturity.reshape(self.n, -1), gains)
+        # Short-day tropical grains (maize, sorghum and millet) flower by the short days of the
+        # tropics: grown poleward of them they must be bred again for long summer days, slowly
+        # (maize reached the Southwest ~2100 BCE but became the eastern woodlands' staple only
+        # ~900 CE, as Northern Flint). Temperate crops moved toward the tropics need no such
+        # breeding (wheat as a winter crop in India).
+        slow = self._short_day
+        _mature_kernel(tamed.ravel(), maturity.reshape(self.n, -1), np.where(slow, 0, gains).astype(np.float32))
+        for i in np.flatnonzero(slow):
+            held = (tamed & np.uint32(1 << int(i))) != 0
+            m = maturity[i]
+            m[held] += (1 - m[held]) * gains[i] * self._day_length_fit[held]
 
         tamed_flat = tamed.ravel()
         # Domestication.
