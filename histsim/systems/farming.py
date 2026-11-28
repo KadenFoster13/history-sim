@@ -127,7 +127,7 @@ def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryne
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
                      stream, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, area,
-                     farmer_density, herder_density, flood_yield, cap, mode):
+                     farmer_density, herder_density, flood_yield, mixed_herds, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
             continue
@@ -143,8 +143,8 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         best, m = forage[i] / a, 1
         if herding > best:
             best, m = herding, 2
-        if farm + 0.3 * herding > best:
-            best, m = farm + 0.3 * herding, 3
+        if farm + mixed_herds * herding > best:
+            best, m = farm + mixed_herds * herding, 3
         c = best * area[i]
         cap[i] = c
         mode[i] = m if c > 0 else 0
@@ -524,7 +524,7 @@ class Farming(System):
                          self.flood.ravel(),
                          self.grazing.ravel(),
                          self.area.ravel(), cfg.farmer_density, cfg.herder_density, cfg.flood_yield,
-                         cap.ravel(), mode.ravel())
+                         cfg.mixed_herds, cap.ravel(), mode.ravel())
         # Malaria thins people where the parasite and its mosquitoes live (hot, wet low ground).
         cap *= self.health
         return cap, mode

@@ -4,7 +4,8 @@ Calibration targets for world 0 (Earth). 1300 is used, not 1400, because the sim
 has no Black Death. Each region is a latitude/longitude box on the map (the first region
 listed owns cells where boxes overlap). Its target is the median of the sources below and
 its range their spread; where a source covers a different area than the box, the adjustment
-is in its name. HYDE 3.3 values are the sums of its 1300 CE grid over each box. The
+is in its name. HYDE 3.3 values are the sums of its 1300 CE grid over each region's own cells
+(North Africa owns Egypt and Sinai, China the north of Vietnam and Burma). The
 accepted band is the middle half of the sources where there are four or more (else all of them).
 
 Sources (millions), as read from Wikipedia's comparison tables (Estimates of historical
@@ -36,7 +37,7 @@ _KOREA = _interp(3.9, 8.0)
 REGIONS = {
     "Europe (W+C)": (36, 60, -10, 30), "Russia/Ukraine": (45, 62, 30, 60), "China": (20, 42, 98, 123),
     "India": (7, 33, 66, 92), "SE Asia mainland": (8, 23, 95, 110), "Indonesia": (-9, 6, 95, 141),
-    "Japan+Korea": (31, 43, 124, 146), "Middle East": (25, 42, 30, 62), "N Africa+Egypt": (20, 37, -17, 35),
+    "Japan+Korea": (31, 43, 124, 146), "N Africa+Egypt": (20, 37, -17, 34), "Middle East": (25, 42, 30, 62),
     "Sub-Saharan Africa": (-35, 18, -18, 52), "Mesoamerica": (10, 23, -106, -82),
     "Andes+S America": (-56, 12, -82, -34), "N America (N of Mexico)": (23, 60, -130, -60),
 }
@@ -49,17 +50,18 @@ SOURCES_1300 = {
                          "modern estimate for 1351 (upper)": 120.4}),
     "India": ("medium", {"Maddison 2001": 94.5, "Clark 1967": 75.0, "Biraben 1979": 83.0, "Durand 1974": 95.7,
                          "McEvedy & Jones 1978": 88.0, "HYDE 3.3": 137.3}),
-    "SE Asia mainland": ("low", {"HYDE 3.3": 8.2,
-                                 "Maddison Indochina (interp.) x2.5 for Burma and Siam (rough)": _interp(2.2, 4.5) * 2.5}),
+    "SE Asia mainland": ("low", {"HYDE 3.3": 6.4,
+                                 "Maddison Indochina (interp.) x2.5 for Burma and Siam, less the north China's box owns (rough)":
+                                 _interp(2.2, 4.5) * 2.5 * 0.78}),
     "Indonesia": ("low", {"Maddison (interp.)": _interp(5.2, 10.7), "HYDE 3.3": 5.3}),
     "Japan+Korea": ("medium", {"McEvedy & Jones 1978 + Korea (Maddison interp.)": 9.75 + _KOREA,
                                "Biraben 2005 + Korea": 7.0 + _KOREA, "Farris 2006 (1280) + Korea": 6.0 + _KOREA,
                                "HYDE 3.3": 11.0}),
-    "Middle East": ("low", {"HYDE 3.3": 18.9,
+    "Middle East": ("low", {"HYDE 3.3": 14.0,
                             "Maddison MENA less North Africa, plus Turkey (interp.)": _interp(24.0, 19.6) - 9.2 + 7.0}),
     "N Africa+Egypt": ("medium", {"Maddison (Egypt, Maghreb, Libya interp.)":
                                   sum(_interp(a, b) for a, b in ((5, 4), (2, 1.5), (2, 1.5), (1, .8), (.5, .5))),
-                                  "HYDE 3.3": 11.8}),
+                                  "HYDE 3.3": 9.3}),
     "Sub-Saharan Africa": ("low", {"Maddison (interp.)": _interp(21.8, 38.3), "HYDE 3.3": 43.0}),
     "Mesoamerica": ("low", {"Denevan 1992 (1492: Mexico + Central America)": 22.8, "Alchon 2003 (1492)": 22.5,
                             "HYDE 3.3": 19.3, "Kroeber 1939 (1492)": 3.3, "Steward 1949 (1492)": 5.24,
