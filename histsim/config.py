@@ -100,7 +100,7 @@ class SimConfig:
     intensify_pressure: float = 0.6     # it starts once people reach this share of what the land feeds
     intensify_density: float = 2.0      # ... at full pace with this many people per km2 (faster with more, up to 3x)
     intensify_floor: float = 0.5        # ... and at least this pace (x) where the land is full, however thin
-    intensity_start: float = 0.1        # how slowly it begins (growth ~ this + intensity: compounding)
+    intensity_start: float = 0.2        # how slowly it begins (growth ~ this + intensity: compounding)
     intensity_borrow: float = 0.5       # farmers start from this share of the best methods within reach,
     intensity_reach_km: float = 400.0   # ... this far (across narrow seas too)
     intensity_neighbour: float = 1.0    # faster next to more intensive land (methods spread)
