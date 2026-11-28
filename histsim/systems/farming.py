@@ -576,13 +576,18 @@ class Farming(System):
             r = max(1, int(round(cfg.raid_km / state.world.grid.km_per_px)))
             share = uniform_filter(mounted.astype(np.float32), size=2 * r + 1, mode=("nearest", "wrap"))
             pressure = np.clip(share / cfg.raid_share_full, 0, 1) * self.raid_open
-            # Floodplain farmland is packed with walled villages and towns (Mesopotamia, the Nile).
-            pressure = pressure * (1 - 0.7 * np.clip(self.flood / 0.4, 0, 1))
+            # Floodplain farmland in dry country is packed with walled villages and towns
+            # (Mesopotamia, the Nile), where it is all the farmland there is; on the steppe's
+            # rivers (the Dnieper, Don and Volga) the nomads held the floodplains too.
+            pressure = pressure * (1 - 0.7 * np.clip(self.flood / 0.4, 0, 1) * self.flood_dry)
             own = state.cells.get("state")
             if own is not None:
                 records = state.tables.get("states") or [None]
                 big = np.array([r is not None and r["kind"] in ("kingdom", "empire") for r in records], bool)
-                pressure = np.where(big[own], pressure * (1 - cfg.raid_state_shield), pressure)
+                # Forts and walls hold broken country better than open steppe, where horse
+                # archers ride round them (Kievan Rus never held the steppe; the Horde did).
+                shield = cfg.raid_state_shield * (1 - 0.8 * self.raid_open)
+                pressure = np.where(big[own], pressure * (1 - shield), pressure)
             self._raid = (1 - cfg.raid_burden * pressure).astype(np.float32)
         return (arable * self._raid).astype(np.float32)
 
