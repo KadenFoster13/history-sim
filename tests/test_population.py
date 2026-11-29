@@ -57,7 +57,7 @@ class PeoplingTests(unittest.TestCase):
 class DynamicsTests(unittest.TestCase):
     def test_migration_conserves_people(self):
         # With growth and famine switched off, moving people around never creates or loses anyone.
-        cfg = DEFAULT.copy(forager_growth=0.0, farmer_growth=0.0, famine_halving_years=1e12,
+        cfg = DEFAULT.copy(forager_growth=0.0, farmer_growth=0.0, famine_halving_years=1e12, flight_deaths=0.0,
                            domestication_rate=0.0)
         sim = Simulation(WORLD, seed=1, start_year=8000, systems=default_systems(), config=cfg)
         sim._setup()   # sea at today's level: no drowning
@@ -122,7 +122,7 @@ class DynamicsTests(unittest.TestCase):
         self.assertTrue(np.allclose(band(line, 2.0)[2], 0.5))
         self.assertIs(band(line, 1.0), line)
         # Migration stays conservative with the extra rounds on finer maps.
-        cfg = DEFAULT.copy(forager_growth=0.0, farmer_growth=0.0, famine_halving_years=1e12,
+        cfg = DEFAULT.copy(forager_growth=0.0, farmer_growth=0.0, famine_halving_years=1e12, flight_deaths=0.0,
                            domestication_rate=0.0, reference_width=1600)
         sim = Simulation(WORLD, seed=1, start_year=8000, systems=default_systems(), config=cfg)
         sim._setup()

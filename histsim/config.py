@@ -307,6 +307,10 @@ class SimConfig:
     # --------------------------------------------------------- migration
     migration_rate: float = 0.08        # yearly share of crowding pressure that moves to neighbours
     famine_halving_years: float = 10.0  # how fast people beyond what the land can feed die off
+    flight_share: float = 0.25          # share of the people beyond what the land feeds who flee rather than starve,
+    flight_km: float = 400.0            #   to land with room within about this distance
+    flight_deaths: float = 0.33         # share of those who flee who die on the way or in clashes where they arrive
+    drought_event_people: float = 5e5   # a great drought killing or driving out this many makes the chronicle
 
     # ---------------------------------------------------------- disease (phase 6)
     epidemic_rate: float = 0.0015       # crowd-disease outbreaks a year per million townspeople

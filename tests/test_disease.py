@@ -1,4 +1,4 @@
-"""Checks for phase 6 step 1: epidemics. Run: python -m unittest discover tests"""
+"""Checks for phase 6: epidemics (step 1) and flight from famine (step 2). Run: python -m unittest discover tests"""
 import unittest
 
 import numpy as np
@@ -54,6 +54,31 @@ class EpidemicTests(unittest.TestCase):
         lost = (before - st.cells["population"])[self.r, self.c] / before[self.r, self.c]
         kept = 0.5 ** (st.config.step_years / st.config.immunity_half_life)
         self.assertAlmostEqual(lost, 0.2 * (1 - kept), delta=0.01)
+
+
+class FlightTests(unittest.TestCase):
+    def test_flight_moves_people_without_losing_any(self):
+        from histsim.systems.population import _flee
+        rng = np.random.default_rng(3)
+        cap = rng.uniform(0, 100, (40, 80))
+        pop = cap * rng.uniform(0.2, 1.0, cap.shape)
+        pop[10:15, 20:25] = cap[10:15, 20:25] * 3            # a stricken patch
+        before = pop.sum()
+        out, died = _flee(pop, cap, 0.5, 4)
+        self.assertAlmostEqual(pop.sum(), before, delta=before * 1e-9)
+        self.assertGreater(out[10:15, 20:25].sum(), 0)
+        self.assertEqual(float(died.sum()), 0.0)
+
+    def test_some_die_on_the_way(self):
+        from histsim.systems.population import _flee
+        rng = np.random.default_rng(3)
+        cap = rng.uniform(0, 100, (40, 80))
+        pop = cap * rng.uniform(0.2, 1.0, cap.shape)
+        pop[10:15, 20:25] = cap[10:15, 20:25] * 3
+        before = pop.sum()
+        out, died = _flee(pop, cap, 0.5, 4, deaths=0.33)
+        self.assertAlmostEqual(float(died.sum()), 0.33 * float(out.sum()), delta=1e-6 * before)
+        self.assertAlmostEqual(pop.sum(), before - died.sum(), delta=before * 1e-9)
 
 
 if __name__ == "__main__":

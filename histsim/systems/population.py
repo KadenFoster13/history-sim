@@ -66,6 +66,7 @@ class Population(System):
         self.every = cfg.step_years
         self.scale = cell_scale(world, cfg)
         self.area = cell_area_km2(world)
+        self._droughts = {}             # great droughts under way: their famine and flight so far
         self.shelf = ShelfSource(world)
         # Fixed per-cell facts, with exposed sea floor borrowing from the nearest land.
         self.openness = self.shelf.fill(_by_biome(world.biome, OPENNESS, 0.7), world)
@@ -167,9 +168,18 @@ class Population(System):
                             people=round(drowned))
                 self._last_drowning_event = state.year
 
+        # Flight: where the land suddenly feeds far fewer than live on it (a great drought, a
+        # volcanic winter), many leave for land with room nearby rather than wait to starve.
+        # A share of them die on the way or in clashes with the people they come among.
+        fled, lost_fleeing = _flee(pop, cap, cfg.flight_share, max(1, int(round(cfg.flight_km / world.grid.km_per_px))),
+                                   cfg.flight_deaths)
+
         # Growth toward capacity, and famine where people exceed it (compiled, cell by cell).
-        famine = _grow(pop, cap, mode, dt, cfg.farmer_growth, cfg.forager_growth,
-                       0.5 ** (dt / cfg.famine_halving_years), HERDING)
+        famine_cells = _grow(pop, cap, mode, dt, cfg.farmer_growth, cfg.forager_growth,
+                             0.5 ** (dt / cfg.famine_halving_years), HERDING)
+        famine = float(famine_cells.sum())
+        self._drought_toll(state, famine_cells + lost_fleeing, fled)
+        state.stats["flight_deaths_per_year"] = float(lost_fleeing.sum()) / dt
 
         # Movement: people drift from crowded cells toward roomier neighbours.
         # Each flow is worked out once per pair of neighbours (east and south) and applied
@@ -181,6 +191,33 @@ class Population(System):
         pop[pop < 1] = 0   # nobody left
         state.cells["subsistence"] = np.where(pop > 0, mode, 0).astype(np.uint8)
         self._stats(state, famine=famine, drowned=drowned)
+
+    def _drought_toll(self, state, famine, fled):
+        """Famine deaths and people fleeing inside each great drought, told when it ends."""
+        climate = state.climate
+        active = {}
+        if climate is not None:
+            for start, end, lat, lon, radius, severity in getattr(climate, "droughts", []) or []:
+                key = (round(start, 1), round(lat, 2), round(lon, 2))
+                if key not in self._droughts:
+                    from worldgen.earth import great_circle_km
+                    world = state.world
+                    inside = great_circle_km(world.grid.lat, world.grid.lon, lat, lon) < radius
+                    self._droughts[key] = {"inside": inside, "deaths": 0.0, "fled": 0.0, "lat": lat, "lon": lon,
+                                           "years": round(end - start), "start": start}
+                active[key] = True
+        for key, d in list(self._droughts.items()):
+            if key in active:
+                d["deaths"] += float(famine[d["inside"]].sum())
+                d["fled"] += float(fled[d["inside"]].sum())
+                continue
+            if d["deaths"] + d["fled"] >= state.config.drought_event_people:
+                lat, lon = d["lat"], d["lon"]
+                state.event("drought", f"The great drought near {abs(lat):.0f}{'N' if lat >= 0 else 'S'} "
+                                       f"{abs(lon):.0f}{'E' if lon >= 0 else 'W'} ends after {d['years']} years: famine "
+                                       f"and flight killed about {d['deaths'] / 1e6:.1f} million; {d['fled'] / 1e6:.1f} million fled.",
+                            lat=lat, lon=lon, deaths=round(d["deaths"]), fled=round(d["fled"]))
+            del self._droughts[key]
 
     def _stats(self, state, famine, drowned):
         pop = state.cells["population"]
@@ -229,9 +266,35 @@ def _grow_kernel(pop, cap, mode, dt, farmer_growth, forager_growth, famine_kept,
 
 
 def _grow(pop, cap, mode, dt, farmer_growth, forager_growth, famine_kept, herding):
+    """Famine deaths per cell (people are grown or starved in place)."""
     famine = np.empty(pop.shape)
     _grow_kernel(pop, cap, mode, dt, farmer_growth, forager_growth, famine_kept, herding, famine)
-    return float(famine.sum())
+    return famine
+
+
+def _flee(pop, cap, share, r, deaths=0.0):
+    """`share` of the people beyond what each cell feeds leave for peopled cells with room
+    within a box of `r` cells, each taking in by its room; `deaths` of those who leave die on
+    the way (nobody else is created or lost: the box sums are symmetric). Returns how many
+    left each cell, and how many of them died (counted where they left)."""
+    from scipy.ndimage import uniform_filter
+    if share <= 0:
+        return np.zeros(pop.shape), np.zeros(pop.shape)
+    excess = np.maximum(pop - cap, 0) * share
+    if not excess.any():
+        return excess, np.zeros(pop.shape)
+    room = np.where(pop > 0, np.maximum(cap - pop, 0), 0).astype(np.float64)   # to peopled land
+    size, mode = 2 * r + 1, ("nearest", "wrap")
+    near_room = uniform_filter(room, size, mode=mode)
+    # No more leave than the room within reach could take (this also keeps out / near_room
+    # bounded, so the box sums stay exact).
+    out = np.minimum(excess, near_room * size * size)
+    out[near_room <= 1e-9] = 0
+    arrive = out * (1 - deaths)
+    incoming = room * uniform_filter(np.where(near_room > 0, arrive / np.maximum(near_room, 1e-12), 0), size, mode=mode)
+    pop += (incoming - out).astype(pop.dtype)
+    np.maximum(pop, 0, out=pop)
+    return out, out - arrive
 
 
 @njit(cache=True, inline="always")
