@@ -42,6 +42,7 @@ class SimConfig:
                                         # the first way: shifting (slash-and-burn) fields with long fallows
     herder_density: float = 0.6         # people per km2 living off herds on open grazing land
     mixed_herds: float = 0.3            # mixed farmers keep this share of what herders would feed (flocks on fallow and stubble; 0.5 refilled the steppe)
+    fish_density: float = 4.0           # people per km2 settled farmers add by fishing where worldgen's fish is 1 (coasts, lakes)
     summer_dry_from: float = 0.55       # winter-rain (Mediterranean) land from this share of the rain in the colder half
     summer_dry_full: float = 0.75       #   of the year (worldgen winter_rain) to fully at this: open to raiders like scrub
     summer_dry_rice: float = 0.8        # rice loses this share of its suitability where summers are dry (winter rain)

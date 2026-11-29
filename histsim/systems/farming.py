@@ -126,8 +126,8 @@ def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryne
 @njit(cache=True, parallel=True)
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
-                     stream, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, area,
-                     farmer_density, herder_density, flood_yield, mixed_herds, cap, mode):
+                     stream, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
+                     farmer_density, herder_density, flood_yield, mixed_herds, fish_density, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
             continue
@@ -138,6 +138,9 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
             ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c,
                                  flood_dry, slope, stream, arable_eff, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
+        if farm > 0:
+            # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean).
+            farm += fish_density * fish[i]
         herding = herder_density * min(herd[i], 2.0) * grazing[i] * weather
         a = max(area[i], 1e-6)
         best, m = forage[i] / a, 1
@@ -357,6 +360,9 @@ class Farming(System):
                 self.suit[i][world.tsetse > cfg.tsetse_block] = 0
         self.suit[:, ~land] = 0
         self.grazing = _by_biome(world.biome, OPENNESS, 0.5)
+        fish = getattr(world, "fish", None)
+        self.fish = (np.zeros(land.shape, np.float32) if fish is None
+                     else np.where(land, fish, 0).astype(np.float32))
         self.raid_open = _by_biome(world.biome, RAID_OPEN, 0.25).astype(np.float32)
         # Mediterranean "grassland" (winter rain: Andalusia, the Maghreb, Anatolia's coasts)
         # is hill country of terraces, groves and walled towns, open to raiders like scrub,
@@ -546,9 +552,9 @@ class Farming(System):
                          np.zeros(1, np.float32) if intensity is None else intensity.ravel(),
                          intensity is not None, self._raided(state, self._cleared_arable(state)).ravel(),
                          self.flood.ravel(),
-                         self.grazing.ravel(),
+                         self.grazing.ravel(), self.fish.ravel(),
                          self.area.ravel(), cfg.farmer_density, cfg.herder_density, cfg.flood_yield,
-                         cfg.mixed_herds, cap.ravel(), mode.ravel())
+                         cfg.mixed_herds, cfg.fish_density, cap.ravel(), mode.ravel())
         # Malaria thins people where the parasite and its mosquitoes live (hot, wet low ground).
         cap *= self.health
         return cap, mode
