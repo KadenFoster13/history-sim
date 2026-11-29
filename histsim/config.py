@@ -44,6 +44,7 @@ class SimConfig:
     mixed_herds: float = 0.3            # mixed farmers keep this share of what herders would feed (flocks on fallow and stubble; 0.5 refilled the steppe)
     summer_dry_from: float = 0.55       # winter-rain (Mediterranean) land from this share of the rain in the colder half
     summer_dry_full: float = 0.75       #   of the year (worldgen winter_rain) to fully at this: open to raiders like scrub
+    summer_dry_rice: float = 0.8        # rice loses this share of its suitability where summers are dry (winter rain)
     farmer_growth: float = 0.004        # yearly growth rate where there's room
     crop_maturity_years: float = 2500.0 # years for a newly tamed crop to reach full yield (x difficulty)
     latitude_adaptation: float = 0.08   # a crop moved north or south loses this share of its yield per degree

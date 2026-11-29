@@ -380,10 +380,24 @@ class Farming(System):
         self.stream = (np.zeros(land.shape, np.float32) if fresh is None
                        else np.where(land, fresh, 0).astype(np.float32))
         self.suit_watered = _watered_suitability(world, self.is_crop, land)
+        # Rice wants water through a hot growing season: where the summer is the dry season
+        # (winter-rain lands: Iran, Mesopotamia, the Levant, Egypt) it stayed a minor, late
+        # crop, watered by hand (Mesopotamia ~500 BCE, Egypt in the first millennium CE).
+        winter = getattr(world, "winter_rain", None)
+        rice_i = next((i for i, sp in enumerate(SPECIES) if sp.key == "wet_grain"), None)
+        if winter is not None and rice_i is not None:
+            dry = np.clip((winter - cfg.summer_dry_from) / (cfg.summer_dry_full - cfg.summer_dry_from), 0, 1)
+            keep = (1 - cfg.summer_dry_rice * dry).astype(np.float32)
+            for arr in (self.suit, self.suit_dry, self.suit_watered):
+                arr[rice_i] *= keep
         watered_arable = (world.soil_fertility * np.clip(1 - world.slope_m_per_km / 60, 0, 1)
                           * np.clip(world.warm_months / 6, 0, 1) * (1 - 0.6 * world.wetland))
         self.arable_dry = world.arable.astype(np.float32)
         self.arable_watered = np.where(land, watered_arable, 0).astype(np.float32)
+        # Wet rice is grown in standing water: for rice farmers a marsh needs no draining
+        # (Bengal's and the Yangtze's paddies were its wetlands), so worldgen's wetland cut
+        # (x (1 - 0.6 wetland)) is undone where they farm.
+        self._undrain = np.where(land, 1 / np.maximum(1 - 0.6 * world.wetland, 0.4), 1).astype(np.float32)
         self._canals = None
         self.world_native = world.species_native
         self._apply_water(cfg)
@@ -495,6 +509,7 @@ class Farming(System):
         arable = np.maximum(self.arable_dry, self.arable_watered * water)
         self.arable_eff = arable.astype(np.float32)
         self.arable = (0.25 + 0.75 * arable).astype(np.float32)
+        self.arable_rice = (0.25 + 0.75 * np.minimum(arable * self._undrain, 1)).astype(np.float32)
 
     def has(self, state, i):
         return (state.cells["tamed"] & np.uint32(1 << i)) != 0
@@ -612,26 +627,28 @@ class Farming(System):
         they know iron (steel axes fell trees many times faster; Amazonia, with no metal
         tools, stayed thinly farmed away from its rivers; iron came with farmers into the
         Congo forest). On grassland, hoes can't break the sod: (1 - sod_breaking) of it away
-        from the river bottoms, until they know the plough. Rechecked when the iron- or
-        plough-using area changes."""
+        from the river bottoms, until they know the plough. Rice farmers' marshes need no
+        draining. Rechecked when the iron-, plough- or rice-using area changes."""
         cfg = state.config
         forest = self._rainforest.any() and cfg.rainforest_clearing > 0
         grass = self._grassland.any() and cfg.sod_breaking > 0
-        if not forest and not grass:
-            return self.arable
         has_tech = "tech" in state.cells
         iron = self.knows(state, "iron") if has_tech else np.zeros(state.shape, bool)
         plough = self.knows(state, "plough") if has_tech else np.zeros(state.shape, bool)
-        key = (int(np.count_nonzero(iron & self._rainforest)), int(np.count_nonzero(plough & self._grassland)))
+        rice = (self.has(state, self.wet_grain) if self.wet_grain is not None
+                else np.zeros(state.shape, bool))
+        key = (int(np.count_nonzero(iron & self._rainforest)), int(np.count_nonzero(plough & self._grassland)),
+               int(np.count_nonzero(rice)), id(self.arable))
         if getattr(self, "_cleared_key", None) != key:
             self._cleared_key = key
+            base = np.where(rice, self.arable_rice, self.arable)
             share = np.ones(state.shape, np.float32)
             if forest:
                 share = np.where(self._rainforest & ~iron, 1 - cfg.rainforest_clearing, share)
             if grass:
                 sod = cfg.sod_breaking * (1 - self._bottoms)
                 share = np.where(self._grassland & ~plough, share * (1 - sod), share)
-            self._cleared = (self.arable * share).astype(np.float32)
+            self._cleared = (base * share).astype(np.float32)
         return self._cleared
 
     def knows(self, state, key):
@@ -665,7 +682,14 @@ class Farming(System):
                            cfg.ceiling_quality_power, cfg.ceiling_quality_min, cfg.ceiling_quality_max], np.float64)
         return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet, self.irrigable.ravel(),
                 self.dryness.ravel(), self.flood.ravel(), self.flood_dry.ravel(), self.slope.ravel(),
-                self.stream.ravel(), self.arable_eff.ravel(), consts)
+                self.stream.ravel(), self._quality_arable(state).ravel(), consts)
+
+    def _quality_arable(self, state):
+        """Arable share for the ceiling's land quality: rice farmers' marshes count undrained."""
+        if self.wet_grain is None:
+            return self.arable_eff
+        rice = self.has(state, self.wet_grain)
+        return np.where(rice, np.minimum(self.arable_eff * self._undrain, 1), self.arable_eff).astype(np.float32)
 
     def _intensify(self, state):
         """Crowded farmland is worked harder; emptied or abandoned land lets it go."""
