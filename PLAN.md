@@ -273,6 +273,16 @@ A quick setup, not a year-by-year simulation of the Old Stone Age:
   for herders) splits along natural barriers; a piece cut off for long becomes its own
   people; cultures with nobody left end.
 
+- **Earth (world 0), planned (noted 2026-11-28):** start Earth's peoples with real
+  language families and cultures in their real homelands, as far as they can be placed
+  at 10,000 BCE and as they spread with farming (Afroasiatic, Indo-European, Sino-Tibetan,
+  Austronesian, Niger-Congo, Uralic, Dravidian, Altaic-type, Na-Dene, Uto-Aztecan and the
+  rest), with languages built to sound like them (real-like sound inventories, and real
+  words where names are given), so that states, towns and peoples of those cultures get
+  fitting, historically recognisable names. Which languages later spread or die out is
+  left to the simulation; only the start needs to be fairly accurate. Generated worlds
+  keep generated languages.
+
 ### Settlements (phase 2)
 Towns grow where farming is old (from ~2,000 years after it arrives, fully by ~5,000),
 the hinterland within ~160 km is dense, and the site is good (rivers, great rivers,
@@ -1116,10 +1126,11 @@ Each phase ends with something to run, watch and graph.
 | 3 | States: chiefdoms to empires, territory, borders, administration; diplomacy and war | Borders forming, wars and conquests, empires rising and falling |
 | O0 (built) | Benchmark and per-system timings; easy speed wins (climate cadence, domestication) | Run time and its breakdown in each run's graphs |
 | 4 (built) | Technology web and its spread (including canals); technology of rule and war; states growing in bursts; farming technology; fed cities and a ladder of towns; economy, resources and trade routes | Bronze and iron ages emerging, trade networks |
-| O1 | Optimization pass: land-only cells, float32, numba kernels, incremental summaries (section 4) | The same histories, ~5x faster |
+| O1 (part 1 built) | Optimization pass: land-only cells, float32, numba kernels, incremental summaries (section 4). Part 1 (speed changes that keep histories identical) is built; part 2 (land-only arrays, compiled growth and migration, checked against seed spread) is moved after phase 6 | The same histories, ~5x faster |
+| 6 (in progress) | Disease, epidemics, climate shocks, disasters; nomads and migrations; collapse cycles (moved before phase 5 on 2026-11-28: its die-offs and collapses are the brake calibration lacked; plan in section 5, 'Phase 6') | Plagues, droughts, steppe invasions, dark ages |
+| O1 part 2 | Land-only arrays, compiled growth and migration (float details change, so checked against seed spread) | Faster runs, same kind of histories |
 | 5 | Religions and ideologies; key figures and dynasties; the chronicle | Faiths founded and spreading, named rulers, a written history |
-| 6 | Disease, epidemics, climate shocks, disasters; nomads and migrations; collapse cycles | Plagues, droughts, steppe invasions, dark ages |
-| O2 | Optimization pass: re-profile and fix what phases 5-6 added | |
+| O2 | Optimization pass: re-profile and fix what phases 6 and 5 added | |
 | 7 | Navigation, exploration, island settlement, colonisation | Explorers crossing oceans, colonial empires |
 | 8 | Industrialisation, modern states and ideologies, world wars, globalisation, the near future | The modern world taking shape |
 | O3 | Game pass: simulation and viewer separated, rendering, start time, memory, compiled-core decision | A smooth map while history runs |
