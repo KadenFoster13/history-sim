@@ -26,6 +26,7 @@ class Neighbour:
     their_wars: int             # wars they are fighting (with anyone)
     same_family: bool           # their rulers' language is related to ours
     threat: float               # how much stronger they are than us overall (their power / ours)
+    refugees: float = 0.0       # famine refugees between us lately, as a share of the smaller's people
 
 
 @dataclass
@@ -59,6 +60,9 @@ class StateAI:
                 desire = max(0.0, np.log(max(nb.ratio, 1e-9)) - cfg.war_margin)
                 if nb.ratio > 0.8:                         # rivals of similar strength fight too
                     desire += cfg.rivalry
+                # Famine refugees crossing a border breed war: hosts push them back, the
+                # newcomers seize land (the Goths after 376).
+                desire += cfg.refugee_war * min(nb.refugees / cfg.refugee_war_share, 1.0)
                 desire *= s.aggression * (1.6 if nb.their_wars else 1.0) * (0.7 if nb.same_family else 1.0)
                 desire *= min(1.0, nb.border / 4)          # a few border cells: little to gain
                 if desire > best_desire:

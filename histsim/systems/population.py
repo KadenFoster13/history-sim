@@ -171,8 +171,11 @@ class Population(System):
         # Flight: where the land suddenly feeds far fewer than live on it (a great drought, a
         # volcanic winter), many leave for land with room nearby rather than wait to starve.
         # A share of them die on the way or in clashes with the people they come among.
+        before_flight = pop.copy()
         fled, lost_fleeing = _flee(pop, cap, cfg.flight_share, max(1, int(round(cfg.flight_km / world.grid.km_per_px))),
                                    cfg.flight_deaths)
+        # Who left and who arrived this step, for the states (refugees as a cause of war).
+        state.tables["flight"] = (fled, np.maximum(pop - before_flight + fled, 0))
 
         # Growth toward capacity, and famine where people exceed it (compiled, cell by cell).
         famine_cells = _grow(pop, cap, mode, dt, cfg.farmer_growth, cfg.forager_growth,

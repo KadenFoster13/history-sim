@@ -170,6 +170,22 @@ class SimConfig:
     herder_state_density: float = 1.0   # herders per km2 for a confederation to form among them
     herder_state_rate: float = 0.01     # yearly chance one forms somewhere, where dense enough
     herder_military: float = 1.5        # herders with horses count this much extra in war
+    # nomads (phase 6 step 3)
+    surge_min_herders: float = 1e5      # a nomad state with this many herders may unite the steppe (a surge),
+    surge_years_between: float = 500.0  #   about once in this many years each,
+    surge_cooldown: float = 300.0       #   not again within this many years,
+    surge_years: int = 80               #   lasting this long: cohesion and drive full,
+    surge_military: float = 2.0         #   its riders fighting this many times their numbers,
+    surge_aggression: float = 1.5       #   and warlike; bordering nomad states submit to it
+    settle_share: float = 0.6           # after a surge, a nomad state this much farmers takes up their culture
+    migration_rate: float = 0.03        # yearly chance stressed herders in a great drought migrate en masse,
+    migration_min_people: float = 1e5   #   if this many herders there exceed what their land feeds;
+    migration_share: float = 0.3        #   this share of that people moves,
+    migration_km: float = 800.0         #   into farmland within this distance of the drought,
+    migration_dest_km: float = 150.0    #   taking the land within this distance of where they settle,
+    migration_war_deaths: float = 0.1   #   this share of both sides dying in the fighting
+    refugee_war: float = 1.0            # war desire added between neighbours swapping refugees (famine flight),
+    refugee_war_share: float = 0.02     #   in full when refugees reach this share of the smaller one's people
     reach_km: float = 400.0             # how far a state's grip reaches (km of easy travel; grows
                                         # with its size; rough country counts as longer)
     reach_growth: float = 2.0           # reach x (1 + this x log10(1 + people / 100,000))

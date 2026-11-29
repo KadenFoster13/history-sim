@@ -234,6 +234,8 @@ class States(System):
         self.aggression = np.zeros(1)
         self.drive = np.zeros(1)          # drive to expand (0..1): high in a young dynasty
         self.gained = np.zeros(1)         # recent gains still being digested (share of the state)
+        self.surge_until = np.zeros(1)    # nomad states: year their steppe surge ends (0 = none)
+        self._migrated = set()            # great droughts that have already driven a migration
         self.ruler_culture = np.zeros(1, np.int64)
         self._last_admin = self._last_decide = -10 ** 9
         self._first_kingdom = self._first_empire = False
@@ -274,6 +276,10 @@ class States(System):
                                       cfg.iron_war * knows["iron"]]) \
             + cfg.chariot_war * knows["chariot"] + cfg.armies_war * knows["armies"]
         self.military = military_sum * arms
+        # A steppe surge: riders united under one ruler fight far above their numbers.
+        surging = self.surge_until[:n] > state.year
+        if surging.any():
+            self.military = np.where(surging, self.military * cfg.surge_military, self.military)
         self.power = self.military * self.cohesion[:n]
         self.reach = cfg.reach_km * (1 + cfg.reach_growth * np.log10(1 + self.people / 1e5))
         # The technology of rule carries a state's grip further.
@@ -357,6 +363,7 @@ class States(System):
         self._notable_share = cfg.notable_share
         self._summary(state)
         self._update_cohesion(state)
+        self._nomads(state)
         self._form(state)
         self._refresh_new(state)
         rounds = rounds_for(self.scale)         # fronts cross more cells on fine maps
@@ -455,6 +462,164 @@ class States(System):
             self._fam_n = len(cultures)
         return self._fam
 
+    # ---------------------------------------------------------------- nomads
+    def _nomads(self, state):
+        """Steppe surges, conquest dynasties settling, and great migrations (phase 6 step 3)."""
+        cfg = state.config
+        dt = self.every
+        year = state.year
+        n = len(self.records)
+        own = state.cells["state"]
+        pop = state.cells["population"]
+        mode = state.cells["subsistence"]
+        herders = np.bincount(own.ravel(), weights=np.where(mode == HERDING, pop, 0).ravel(), minlength=n)
+        for sid in self.alive_ids():
+            rec = self.records[sid]
+            if not rec.get("nomadic"):
+                continue
+            until = self.surge_until[sid]
+            if until > 0 and year >= until:
+                self.surge_until[sid] = 0
+                self._settle(state, sid)
+                continue
+            if until > year or herders[sid] < cfg.surge_min_herders:
+                continue
+            if year - rec.get("last_surge", -10 ** 9) < cfg.surge_cooldown:
+                continue
+            if self.rng.random() < 1 - np.exp(-dt / cfg.surge_years_between):
+                self._surge(state, sid)
+        self._migrations(state)
+
+    def _surge(self, state, sid):
+        """A nomad state unites the herders around it under one ruler and turns on the
+        farmlands (the Xiongnu, the Huns, the Turks, the Mongols)."""
+        cfg = state.config
+        rec = self.records[sid]
+        rec["last_surge"] = state.year
+        rec.setdefault("surges", []).append(state.year)
+        self.surge_until[sid] = state.year + cfg.surge_years
+        self.cohesion[sid] = 1.0
+        self.drive[sid] = 1.0
+        self.gained[sid] = 0.0
+        self.aggression[sid] = max(self.aggression[sid], cfg.surge_aggression)
+        joined = 0
+        for (a, b) in list(self._borders(state).keys()):
+            if sid not in (a, b):
+                continue
+            other = b if a == sid else a
+            orec = self.records[other]
+            if (orec is not None and orec["ended"] is None and orec.get("nomadic")
+                    and self.surge_until[other] <= state.year):
+                self._submit(state, other, sid)
+                joined += 1
+        self._rec_version += 1
+        if self.people[sid] >= NOTABLE or joined:
+            more = f", {joined} other confederations bowing to it" if joined > 1 else ""
+            state.event("state", f"The {rec['title']} unites the herders of the steppe under one ruler{more}; "
+                                 f"its riders turn on the farmlands around it.", state_id=sid)
+
+    def _settle(self, state, sid):
+        """After its surge a nomad state ruling mostly farmers takes up its subjects' ways: its
+        rulers adopt their culture (a conquest dynasty: the Yuan, the Mughals' forebears)."""
+        cfg = state.config
+        own = state.cells["state"]
+        cult = state.cells.get("culture")
+        mask = own == sid
+        pop = state.cells["population"]
+        total = float(pop[mask].sum())
+        if total <= 0 or cult is None:
+            return
+        farm = float(pop[mask & (state.cells["subsistence"] == FARMING)].sum())
+        if farm / total < cfg.settle_share:
+            return
+        c = int(np.bincount(cult[mask], weights=pop[mask]).argmax())
+        rec = self.records[sid]
+        rec["nomadic"] = False
+        rec["settled"] = state.year
+        if c and c != rec["culture"]:
+            rec["culture"] = c
+            self.ruler_culture[sid] = c
+        self._rec_version += 1
+        if total >= NOTABLE:
+            state.event("state", f"The rulers of the {rec['title']} settle among their subjects and take "
+                                 f"up their ways.", state_id=sid)
+
+    def _migrations(self, state):
+        """In a great drought, herders beyond what their land feeds may move en masse into
+        farmland beyond it, fight its people and take it over (the Goths, the Magyars)."""
+        cfg = state.config
+        climate = state.climate
+        droughts = getattr(climate, "droughts", None) if climate is not None else None
+        if not droughts or cfg.migration_rate <= 0:
+            return
+        from worldgen.earth import great_circle_km
+        world = state.world
+        pop = state.cells["population"]
+        mode = state.cells["subsistence"]
+        cap = state.cells.get("capacity")
+        cult = state.cells.get("culture")
+        if cap is None or cult is None:
+            return
+        for start, end, lat, lon, radius, severity in droughts:
+            key = (round(start, 1), round(lat, 2), round(lon, 2))
+            if key in self._migrated:
+                continue
+            dist = great_circle_km(world.grid.lat, world.grid.lon, lat, lon)
+            inside = dist < radius
+            stressed = inside & (mode == HERDING) & (pop > cap)
+            if float(pop[stressed].sum()) < cfg.migration_min_people:
+                continue
+            if self.rng.random() >= 1 - np.exp(-cfg.migration_rate * self.every):
+                continue
+            mc = int(np.bincount(cult[stressed], weights=pop[stressed]).argmax())
+            if mc == 0:
+                continue
+            movers = inside & (cult == mc) & (mode == HERDING)
+            moving = pop[movers] * cfg.migration_share
+            m_total = float(moving.sum())
+            if m_total < cfg.migration_min_people * cfg.migration_share:
+                continue
+            # Where to: peopled farmland beyond the drought within reach of where the movers
+            # live (their most peopled cell), drawn by its people.
+            home = int(np.flatnonzero(movers)[np.argmax(pop[movers])])
+            from_home = great_circle_km(world.grid.lat, world.grid.lon, float(world.grid.lat.flat[home]),
+                                        float(world.grid.lon.flat[home]))
+            dest = (~inside) & (from_home < cfg.migration_km) & (mode == FARMING) & (pop > 0) & (cult != mc)
+            cand = np.flatnonzero(dest)
+            if not len(cand):
+                continue
+            target = int(cand[self.rng.choice(len(cand), p=pop.flat[cand] / pop.flat[cand].sum())])
+            tl, tn = float(world.grid.lat.flat[target]), float(world.grid.lon.flat[target])
+            tdist = great_circle_km(world.grid.lat, world.grid.lon, tl, tn)
+            land_cells = (tdist < cfg.migration_dest_km) & (pop > 0) & (mode != 0)
+            land_cells.flat[target] = True
+            self._migrated.add(key)
+            pop[movers] -= moving.astype(pop.dtype)
+            natives = float(pop[land_cells].sum())
+            killed = (natives + m_total) * cfg.migration_war_deaths
+            pop[land_cells] *= np.float32(1 - cfg.migration_war_deaths)
+            arrive = m_total * (1 - cfg.migration_war_deaths)
+            share = pop[land_cells] / max(float(pop[land_cells].sum()), 1e-9)
+            pop[land_cells] += (arrive * share).astype(pop.dtype)
+            cult[land_cells] = mc
+            self._deaths += killed
+            sid = self._found(state, target, 0, culture=mc, cells=np.flatnonzero(land_cells), cohesion=0.9)
+            cultures = state.tables.get("cultures") or [None]
+            people = cultures[mc]["name"] if mc < len(cultures) and cultures[mc] else "herders"
+            if sid is not None:
+                self.records[sid]["nomadic"] = True
+                self.records[sid]["migrated"] = state.year
+                self.surge_until[sid] = state.year + cfg.surge_years // 2
+                self.drive[sid] = 1.0
+            ns = lambda v: "N" if v >= 0 else "S"
+            ew = lambda v: "E" if v >= 0 else "W"
+            hl, hn = float(world.grid.lat.flat[home]), float(world.grid.lon.flat[home])
+            state.event("migration", f"Driven by drought, the {people} leave their land near {abs(hl):.0f}{ns(hl)} "
+                                     f"{abs(hn):.0f}{ew(hn)}: about {m_total / 1e6:.1f} million move into the "
+                                     f"farmland near {abs(tl):.0f}{ns(tl)} {abs(tn):.0f}{ew(tn)} and take it, some "
+                                     f"{killed / 1e6:.1f} million dying in the fighting.",
+                        people=round(m_total), deaths=round(killed), lat=tl, lon=tn)
+
     # ------------------------------------------------------------- formation
     def _form(self, state):
         cfg = state.config
@@ -549,6 +714,7 @@ class States(System):
             self.drive = np.concatenate([self.drive, np.zeros(extra)])
             self.gained = np.concatenate([self.gained, np.zeros(extra)])
             self.ruler_culture = np.concatenate([self.ruler_culture, np.zeros(extra, np.int64)])
+            self.surge_until = np.concatenate([self.surge_until, np.zeros(extra)])
 
     def _name(self, state, culture, cell):
         """A short name for a new state, in its rulers' language, and its capital's name."""
@@ -803,6 +969,15 @@ class States(System):
             for sid in war["attackers"] + war["defenders"]:
                 wars_of[sid] = wars_of.get(sid, 0) + 1
         year = state.year
+        # Famine refugees this step: who left each state, and who arrived in it.
+        flight = state.tables.get("flight")
+        n = len(self.people)
+        if flight is not None:
+            flat = state.cells["state"].ravel()
+            left = np.bincount(flat, weights=flight[0].ravel(), minlength=n)[:n]
+            came = np.bincount(flat, weights=flight[1].ravel(), minlength=n)[:n]
+        else:
+            left = came = np.zeros(n)
         for sid, nbs in neighbours.items():
             if self.people[sid] < cfg.min_war_people:
                 continue
@@ -819,7 +994,9 @@ class States(System):
                     id=other, border=count * self.scale, ratio=ratio, at_war=pair in self.pair_war,
                     truce=self.truces.get(pair, -1) > year, allied=self.alliances.get(pair, -1) > year,
                     their_wars=wars_of.get(other, 0), same_family=families.get(sid) == families.get(other),
-                    threat=float(self.power[other] / max(self.power[sid], 1e-9))))
+                    threat=float(self.power[other] / max(self.power[sid], 1e-9)),
+                    refugees=float(max(min(left[other], came[sid]), min(left[sid], came[other]))
+                                   / max(min(self.people[sid], self.people[other]), 1.0))))
             for action, target in self.ai.decide(sit, cfg.decision_years):
                 pair = (min(sid, target), max(sid, target))
                 if action == "war" and pair not in self.pair_war:
