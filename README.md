@@ -126,7 +126,7 @@ the scholarship the rules and checks draw on. In short:
 |---|---|
 | `histsim/core` | The world state, the yearly loop, random streams, the calendar |
 | `histsim/config.py` | Every tunable setting for the simulator, with comments |
-| `histsim/systems` | One module per force of history: environment, population (and the peopling of the world before year 0), farming, cultures, settlements, states, technology, trade |
+| `histsim/systems` | One module per force of history: environment, population (and the peopling of the world before year 0), farming, cultures, settlements, states, technology, trade, disease (epidemics and immunity) |
 | `histsim/tech.py` | The web of technologies: prerequisites, needs, rarity, Earth's dates |
 | `histsim/names` | Generated languages: sound systems, sound changes between related languages, names |
 | `histsim/agents` | Decisions: the shared decision step and the built-in AI (war, alliances) |

@@ -1,4 +1,5 @@
 from .culture import Cultures
+from .disease import Disease
 from .environment import Environment
 from .farming import Farming
 from .population import Population
@@ -10,4 +11,4 @@ from .trade import Trade
 
 def default_systems():
     """The systems of a standard run, in the order they run each year."""
-    return [Environment(), Farming(), Population(), Cultures(), Settlements(), States(), Technology(), Trade()]
+    return [Environment(), Farming(), Population(), Cultures(), Settlements(), States(), Technology(), Trade(), Disease()]

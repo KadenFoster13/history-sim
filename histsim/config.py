@@ -308,6 +308,19 @@ class SimConfig:
     migration_rate: float = 0.08        # yearly share of crowding pressure that moves to neighbours
     famine_halving_years: float = 10.0  # how fast people beyond what the land can feed die off
 
+    # ---------------------------------------------------------- disease (phase 6)
+    epidemic_rate: float = 0.0015       # crowd-disease outbreaks a year per million townspeople
+    epidemics_max_per_step: int = 3     # ... at most this many a step
+    epidemic_deadliness_min: float = 0.03  # share of the unimmune an outbreak kills: a heavy-tailed spread from this,
+    epidemic_deadliness_tail: float = 1.3  #   Pareto tail (smaller = more devastating ones: 1 in 20 kills 0.3+ at 1.3),
+    epidemic_deadliness_max: float = 0.6   #   up to this (the Black Death killed a third to a half where it passed)
+    epidemic_density: float = 10.0      # people per km2 at which an outbreak passes on fully (scattered people stop it)
+    epidemic_spread: float = 0.6        # chance a round it passes into a neighbouring cell (x how densely peopled)
+    epidemic_trade: float = 0.5         # ... and along each trade route from a stricken town
+    epidemic_rounds: int = 40           # rounds of spread within the decade it breaks out
+    immunity_half_life: float = 40.0    # survivors' immunity halves in this many years (new generations)
+    epidemic_event_deaths: float = 1e6  # outbreaks killing this many make the chronicle
+
     def copy(self, **changes) -> "SimConfig":
         return replace(self, **changes)
 
