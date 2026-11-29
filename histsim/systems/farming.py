@@ -358,6 +358,15 @@ class Farming(System):
         self.suit[:, ~land] = 0
         self.grazing = _by_biome(world.biome, OPENNESS, 0.5)
         self.raid_open = _by_biome(world.biome, RAID_OPEN, 0.25).astype(np.float32)
+        # Mediterranean "grassland" (winter rain: Andalusia, the Maghreb, Anatolia's coasts)
+        # is hill country of terraces, groves and walled towns, open to raiders like scrub,
+        # not like the summer-rain steppe.
+        winter = getattr(world, "winter_rain", None)
+        if winter is not None:
+            med = np.clip((winter - cfg.summer_dry_from) / (cfg.summer_dry_full - cfg.summer_dry_from), 0, 1)
+            scrub = RAID_OPEN["Scrubland"]
+            self.raid_open = np.where(self.raid_open > scrub, self.raid_open - (self.raid_open - scrub) * med,
+                                      self.raid_open).astype(np.float32)
         # River water: crops on floodplains (and, with canals, irrigable land) don't need rain.
         self.flood = getattr(world, "floodplain", None)
         self.flood = np.zeros(land.shape, np.float32) if self.flood is None else self.flood.astype(np.float32)
