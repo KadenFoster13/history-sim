@@ -110,9 +110,16 @@ class Population(System):
             self._coast_key = key
         off = climate.temperature_offset_c if climate else np.zeros(land.shape, np.float32)
         factor = climate.precip_factor if climate else np.ones(land.shape, np.float32)
+        base = self.base_precip
+        extra = getattr(climate, "extra_rain_mm", None) if climate else None
+        if extra is not None:
+            # Rain added outright (the early-Holocene monsoon: a green Sahara), not scaled
+            # from the present desert's few mm.
+            base = (self.base_precip * factor + extra).astype(np.float32)
+            factor = np.ones(land.shape, np.float32)
         cap = np.zeros(land.shape, np.float32)
         _forage_kernel(np.ascontiguousarray(land).ravel(), self.base_temp.ravel(), np.ascontiguousarray(off).ravel(),
-                       self.base_precip.ravel(), np.ascontiguousarray(factor).ravel(), self.openness.ravel(),
+                       np.ascontiguousarray(base).ravel(), np.ascontiguousarray(factor).ravel(), self.openness.ravel(),
                        np.ascontiguousarray(self.aquatic, np.float32).ravel(), self._coast.ravel(), self.area.ravel(),
                        cfg.forager_density_per_npp, cfg.coast_bonus, cap.ravel())
         # Fish and waterfowl don't depend on the rain where the river runs: a big river or

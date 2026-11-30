@@ -595,7 +595,11 @@ class Farming(System):
         # harvest); intensity up to each cell's ceiling; herding on open land. Each cell lives
         # by whichever of foraging, herding and farming feeds the most people.
         if climate is not None:
-            precip = np.ascontiguousarray(climate.precip_factor, np.float32)
+            precip = climate.precip_factor
+            extra = getattr(climate, "extra_rain_mm", None)
+            if extra is not None:   # the early-Holocene monsoon's added rain, as a share of today's
+                precip = precip + extra / np.maximum(state.world.precip_mm, 50.0)
+            precip = np.ascontiguousarray(precip, np.float32)
             cold = np.ascontiguousarray(climate.temperature_offset_c, np.float32)
         else:
             precip = np.ones(land.shape, np.float32)
