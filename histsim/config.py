@@ -71,7 +71,7 @@ class SimConfig:
     crop_exchange_rate: float = 0.0005  #   at this yearly chance (x how well it grows there),
     crop_exchange_every: int = 100      #   checked this often (years)
     island_max_share: float = 0.002     # land masses up to this share of the globe (~1M km2) count as islands
-    farming_advantage: float = 2.5      # foragers take up farming readily once it would feed this many
+    farming_advantage: float = 5.0      # foragers take up farming readily once it would feed this many
     frontier_floor: float = 0.12        #   times more people than foraging (less: this share of the pace)
     follower_lead: float = 0.1          # pulses, fibre and tree crops spread into foragers' land at this share (farming.STAPLES)
     flood_yield: float = 1.0            # floodplain harvests up to (1 + this) times others (yearly silt)
