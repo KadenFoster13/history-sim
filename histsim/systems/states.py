@@ -236,6 +236,7 @@ class States(System):
         self.gained = np.zeros(1)         # recent gains still being digested (share of the state)
         self.surge_until = np.zeros(1)    # nomad states: year their steppe surge ends (0 = none)
         self._migrated = set()            # great droughts that have already driven a migration
+        self._drought_area = {}           # each great drought's land, worked out once
         self.ruler_culture = np.zeros(1, np.int64)
         self._last_admin = self._last_decide = -10 ** 9
         self._first_kingdom = self._first_empire = False
@@ -572,12 +573,17 @@ class States(System):
         cult = state.cells.get("culture")
         if cap is None or cult is None:
             return
+        current = {(round(d[0], 1), round(d[2], 2), round(d[3], 2)) for d in droughts}
+        for k in [k for k in self._drought_area if k not in current]:
+            del self._drought_area[k]                  # droughts over: forget their land
         for start, end, lat, lon, radius, severity in droughts:
             key = (round(start, 1), round(lat, 2), round(lon, 2))
             if key in self._migrated:
                 continue
-            dist = great_circle_km(world.grid.lat, world.grid.lon, lat, lon)
-            inside = dist < radius
+            inside = self._drought_area.get(key)
+            if inside is None:
+                inside = great_circle_km(world.grid.lat, world.grid.lon, lat, lon) < radius
+                self._drought_area[key] = inside
             stressed = inside & (mode == HERDING) & (pop > cap)
             if float(pop[stressed].sum()) < cfg.migration_min_people:
                 continue

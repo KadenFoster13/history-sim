@@ -116,6 +116,39 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
 
 
 @njit(cache=True, parallel=True)
+def _within_kernel(sums, where, half, reach, near):
+    """For farming's _within: each cell of `where` is near if any cell of the rows within
+    `reach` (half-width `half[band, dy]` in columns, wrapping east-west) is set; `sums`
+    holds the running sums of the source along each row."""
+    h = where.shape[0]
+    w = where.shape[1]
+    for y in prange(h):
+        b = y // 16
+        for x in range(w):
+            if not where[y, x]:
+                continue
+            for k in range(2 * reach + 1):
+                yy = y + k - reach
+                hw = half[b, k]
+                if yy < 0 or yy >= h or hw < 0:
+                    continue
+                if 2 * hw + 1 >= w:
+                    found = sums[yy, w] > 0
+                else:
+                    a = x - hw
+                    e = x + hw + 1
+                    if a < 0:
+                        found = (sums[yy, w] - sums[yy, a + w]) + sums[yy, e] > 0
+                    elif e > w:
+                        found = (sums[yy, w] - sums[yy, a]) + sums[yy, e - w] > 0
+                    else:
+                        found = sums[yy, e] - sums[yy, a] > 0
+                if found:
+                    near[y, x] = True
+                    break
+
+
+@njit(cache=True, parallel=True)
 def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
                     stream, arable_eff, consts, out):
     for i in prange(out.shape[0]):
@@ -563,7 +596,10 @@ class Farming(System):
         """How much of each cell's crop food keeps and can be counted and taxed (0..1): the
         best storable crop's yield over the best crop's, squared. Grain ripens at once and keeps for
         years; roots, tubers and tree crops are dug or picked as needed and rot (cells with
-        no crops count as 1)."""
+        no crops count as 1). Worked out once a year (crops change only in farming's step)."""
+        cached = getattr(self, "_storable", None)
+        if cached is not None and cached[0] == state.year:
+            return cached[1]
         tamed = state.cells["tamed"]
         mat = state.cells["maturity"]
         best = np.zeros(tamed.shape, np.float32)
@@ -575,7 +611,9 @@ class Farming(System):
                 np.maximum(best_store, v, out=best_store)
         # Squared: people mostly eat the staple that yields best, so a storable crop well
         # behind the root crops (beans beside manioc) counts for little.
-        return np.where(best > 0, (best_store / np.maximum(best, 1e-9)) ** 2, 1.0).astype(np.float32)
+        share = np.where(best > 0, (best_store / np.maximum(best, 1e-9)) ** 2, 1.0).astype(np.float32)
+        self._storable = (state.year, share)
+        return share
 
     def _known_methods(self, state, intensity):
         """The most intensive farming within intensity_reach_km of each cell (across narrow
@@ -887,23 +925,29 @@ class Farming(System):
 
     def _within(self, src, where, radius):
         """Cells of `where` within `radius` rows' distance (in km, so wider in columns toward
-        the poles) of any cell of `src`; worked out in bands of latitude, wrapping east-west."""
-        from scipy.ndimage import binary_dilation
+        the poles) of any cell of `src`; worked out in bands of 16 rows of latitude (each
+        with its own ellipse), wrapping east-west. Each cell of `where` looks along every row
+        within reach, using running sums of `src` along the rows, so the work grows with
+        the candidate cells, not with the area of the ellipse."""
         h, w = src.shape
         reach = int(np.ceil(radius))
-        near = np.zeros_like(src)
-        for r0 in range(0, h, 16):
-            r1 = min(r0 + 16, h)
+        bands = (h + 15) // 16
+        # Half-widths of the ellipse in each band, row by row (the same shape as before).
+        half = np.full((bands, 2 * reach + 1), -1, np.int64)
+        for b in range(bands):
+            r0, r1 = b * 16, min(b * 16 + 16, h)
             if not where[r0:r1].any():
                 continue
             cos = float(max(self.cos_lat[(r0 + r1) // 2], 0.2))
             wide = min(int(np.ceil(radius / cos)), w // 2)
-            yy, xx = np.ogrid[-reach:reach + 1, -wide:wide + 1]
-            shape = (yy / radius) ** 2 + (xx * cos / radius) ** 2 <= 1
-            a0, a1 = max(r0 - reach, 0), min(r1 + reach, h)
-            padded = np.pad(src[a0:a1], ((0, 0), (wide, wide)), mode="wrap")
-            grown = binary_dilation(padded, structure=shape)[:, wide:-wide]
-            near[r0:r1] = grown[r0 - a0:r1 - a0]
+            xx = np.arange(0, wide + 1)
+            for k, dy in enumerate(range(-reach, reach + 1)):
+                ok = (dy / radius) ** 2 + (xx * cos / radius) ** 2 <= 1
+                half[b, k] = int(xx[ok].max()) if ok.any() else -1
+        sums = np.zeros((h, w + 1), np.int32)
+        np.cumsum(src, axis=1, out=sums[:, 1:])
+        near = np.zeros(src.shape, np.bool_)
+        _within_kernel(sums, where, half, reach, near)
         return near
 
     def _spread(self, state, i, pace, forage, people, farms_anything, rng, front=None):
