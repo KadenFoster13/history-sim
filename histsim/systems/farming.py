@@ -115,6 +115,26 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     return 1 + top
 
 
+# Who tames each animal: big herd animals were tamed by settled crop farmers, who could pen
+# captured young and feed them through the dry season on crop waste for many generations
+# (aurochs ~8500 BCE in the upper Tigris and Euphrates, ~1,000 years after the first crops
+# there, and zebu at Mehrgarh; sheep and goats in the Zagros and eastern Anatolia; pigs in
+# Anatolia and China; chickens among Southeast Asia's rice and millet farmers). Foragers hunted
+# aurochs from Spain to China but did not tame them: Europe's cattle came from the Near East
+# with its farmers. Horses and camels were tamed by peoples who already herded (the steppe,
+# Arabia). Llamas are the exception: Andean hunters of guanaco and vicuna tamed them.
+# Species not listed may be tamed by anyone.
+# Staple crops, which carry farming into foragers' land. Beans, squash, cotton, fruit and oil
+# trees were tamed early but alone fed few; they went where farmers already were (beans and
+# squash reached eastern North America with maize, ~1000 years after maize; Mesoamerican
+# farming was a sideline to foraging until maize grew fat cobs, ~2000 BCE).
+STAPLES = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow_grain",
+           "highland_tuber", "tropical_tuber")
+
+KEEPERS = {"cattle": "farmers", "sheep_goat": "farmers", "pig": "farmers", "fowl": "farmers",
+           "horse": "herders", "camel": "herders"}
+
+
 @njit(cache=True, parallel=True)
 def _within_kernel(sums, where, half, reach, near):
     """For farming's _within: each cell of `where` is near if any cell of the rows within
@@ -469,6 +489,10 @@ class Farming(System):
                           * (0.15 + 0.85 * self.grazing) ** 1.5 * patchy
                           / (1 + world.slope_m_per_km / 15)).astype(np.float32)
         self.landmass = world.landmass_id
+        # Into foragers' land, farming advances with its staple (a grain or root crop); pulses,
+        # fibre and tree crops follow farmers but lead only weakly (see STAPLES).
+        self._lead = np.array([1.0 if (not self.is_crop[k] or SPECIES[k].key in STAPLES) else cfg.follower_lead
+                               for k in range(self.n)], np.float32)
         # Malaria: the climate for its mosquitoes (worldgen's malaria field) where the parasite
         # is present. On Earth it reached the Americas only after 1492.
         malaria = getattr(world, "malaria", None)
@@ -774,6 +798,10 @@ class Farming(System):
         pop = state.cells["population"]
         people = pop > 0
         farms_anything = tamed != 0
+        crop_bits = np.uint32(sum(1 << k for k in range(self.n) if self.is_crop[k]))
+        animal_bits = np.uint32(sum(1 << k for k in range(self.n) if not self.is_crop[k]))
+        # Who can keep a wild animal long enough to tame it (see KEEPERS).
+        keepers = {"farmers": (tamed & crop_bits) != 0, "herders": (tamed & animal_bits) != 0}
 
         self._intensify(state)
 
@@ -813,6 +841,9 @@ class Farming(System):
                           * self.suit[i].ravel()[cells]
                           * crowding.ravel()[cells] ** 3 / sp.difficulty * (0.15 + sp.food)
                           * np.where(farms_anything.ravel()[cells], cfg.farmer_domestication_bonus, 1.0))
+                keeper = KEEPERS.get(sp.key)
+                if keeper is not None:
+                    hazard = hazard * np.where(keepers[keeper].ravel()[cells], 1.0, cfg.animal_keeper_share)
                 # One origin per species per step at most: whether any cell tames it (the
                 # chance that at least one does), and if so which (in proportion to each
                 # cell's chance). Two random numbers instead of one per cell.
@@ -996,7 +1027,7 @@ class Farming(System):
         else:
             pot = cfg.herder_density * np.minimum(value, 2.0) * self.grazing.ravel()[t]
         ratio = pot / np.maximum(forage.ravel()[t], 1e-6)
-        doubt = np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1)
+        doubt = np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1) * self._lead[i]
         return np.where(farms_anything.ravel()[t], 1.0, doubt).astype(np.float32)
 
     def _potential(self, cfg, i, maturity):
@@ -1011,7 +1042,7 @@ class Farming(System):
         gladly; foragers switch only once it would clearly feed more people than foraging
         (rich foragers on coasts, lakes and rivers hold out longest)."""
         ratio = self._potential(cfg, i, maturity) / np.maximum(forage, 1e-6)
-        doubt = np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1)
+        doubt = np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1) * self._lead[i]
         return np.where(farms_anything, 1.0, doubt).astype(np.float32)
 
     def _pioneers(self, state, i, here, people, forage, farms_anything, rng, sources=None):
@@ -1048,7 +1079,7 @@ class Farming(System):
                 welcome = 1.0
             else:
                 ratio = float(self._potential(cfg, i, mat)[tr, tc]) / max(float(forage[tr, tc]), 1e-6)
-                welcome = float(np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1))
+                welcome = float(np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1)) * self._lead[i]
             if rng.random() < welcome * min(1.0, self.arable[tr, tc] / 0.6):   # good land only
                 tamed[tr, tc] |= np.uint32(1 << i)
                 maturity[tr, tc] = mat

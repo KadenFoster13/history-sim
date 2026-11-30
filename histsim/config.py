@@ -57,11 +57,12 @@ class SimConfig:
     # adjusting for how hard the species is to tame and how crowded the cell is.
     domestication_rate: float = 5e-7
     farmer_domestication_bonus: float = 4.0   # people who already farm tame new species more readily
+    animal_keeper_share: float = 0.02   # odds left for an animal among people who don't keep it (farming.KEEPERS)
     domestication_range_exponent: float = 0.25   # a species' total odds grow as (wild area) ** this
     domestication_reference_km2: float = 6e6     # wild area (suitability-weighted) at the plain rate
     holocene_start_year: int = 300      # before this the climate is too unstable for farming
     # Spread of farming and herding to neighbouring cells (about 1 km per year historically).
-    spread_rate: float = 0.012          # yearly chance a suitable neighbouring cell takes it up
+    spread_rate: float = 0.036          # yearly chance a suitable neighbouring cell takes it up
     river_corridor: float = 6.0         # ... this much more (x) along great rivers
     coast_corridor: float = 3.0         # ... and along coasts
     pioneer_rate: float = 0.001         # yearly chance per frontier cell on a river or coast that
@@ -72,6 +73,7 @@ class SimConfig:
     island_max_share: float = 0.002     # land masses up to this share of the globe (~1M km2) count as islands
     farming_advantage: float = 2.5      # foragers take up farming readily once it would feed this many
     frontier_floor: float = 0.12        #   times more people than foraging (less: this share of the pace)
+    follower_lead: float = 0.1          # pulses, fibre and tree crops spread into foragers' land at this share (farming.STAPLES)
     flood_yield: float = 1.0            # floodplain harvests up to (1 + this) times others (yearly silt)
     canal_irrigation: float = 0.0       # canals everywhere, 0..1 (for tests; otherwise canals are dug
                                         # where people know them: the canals technology)
