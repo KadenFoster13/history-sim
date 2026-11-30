@@ -215,6 +215,9 @@ class SimConfig:
     expand_ramp: float = 0.25           # ... fully from this much above it
     cohesion_gain: float = 0.02         # cohesion growth on frontiers with other peoples (per year)
     cohesion_loss: float = 0.004        # cohesion fading in a state's quiet core (per year)
+    crowding_cohesion: float = 0.002    # extra cohesion loss a year for a state whose people all live at what the land feeds
+    crowding_from: float = 0.9          #   counted from people at this share of what their land feeds (to 1 at all of it)
+    famine_cohesion: float = 3.0        # cohesion lost (as a share of it) per share of a state's people dying of famine
     overextension_people: float = 20_000_000.0  # ... twice as fast for a state this big, 3x at twice that
     decision_years: int = 10            # rulers weigh war and alliances this often
     war_interval_years: float = 50.0    # typical wait before a clearly stronger state attacks

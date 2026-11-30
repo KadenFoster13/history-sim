@@ -424,6 +424,18 @@ class States(System):
         loss = cfg.cohesion_loss * (1 - cfg.law_cohesion * k["law"] - cfg.monument_cohesion * k["monuments"])
         loss = loss * np.where(self.chief[:n], cfg.chiefdom_fade, 1.0)
         da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * a)
+        # Secular cycles (Turchin): long crowding on the land - people at what it feeds, land
+        # short, rents high, elites multiplying - wears a state's cohesion down, and famine
+        # breaks it at a stroke (the Yellow Turbans, the Red Turbans, Li Zicheng).
+        cap = state.cells.get("capacity")
+        if cap is not None and cfg.crowding_cohesion > 0:
+            full = np.clip((pop / np.maximum(cap, 1e-6) - cfg.crowding_from) / (1 - cfg.crowding_from), 0, 1)
+            crowded = np.bincount(own.ravel(), weights=(pop * full).ravel(), minlength=n)[:n]
+            da -= dt * cfg.crowding_cohesion * crowded / np.maximum(self.people, 1e-9) * a
+        famine = state.tables.get("famine")
+        if famine is not None and cfg.famine_cohesion > 0:
+            starved = np.bincount(own.ravel(), weights=famine.ravel(), minlength=n)[:n]
+            da -= cfg.famine_cohesion * starved / np.maximum(self.people, 1e-9) * a
         self.cohesion[:n] = np.clip(a + da, 0.02, 1.0)
         # The drive to expand fades as a dynasty ages; a new ruling house may revive it; a
         # state still digesting recent gains holds back.
@@ -1315,10 +1327,16 @@ class States(System):
             freed = cells[(self.worth.ravel()[cells] < cfg.fallback_worth) & (cells != records[sid]["capital"])]
             own.ravel()[freed] = 0
             cells = np.setdiff1d(cells, freed)
+            if not len(cells):
+                continue
             k = int(np.clip(len(cells) * self.scale ** 2 / cfg.collapse_cells_per_successor, 2, 8))
             score = pop[cells] + (size.ravel()[cells] * 10 if size is not None else 0)
-            # Successor seats: the capital, then great towns far from those already chosen.
-            seeds = [records[sid]["capital"]]
+            # Successor seats: the capital (or, if it has been lost, the greatest town left),
+            # then great towns far from those already chosen.
+            capital = int(records[sid]["capital"])
+            if not np.isin(capital, cells):
+                capital = int(cells[np.argmax(score)])
+            seeds = [capital]
             gap = great_circle_km(self.xyz[cells], self.xyz[seeds[0]])
             for _ in range(k - 1):
                 pick = cells[np.argmax(score * (gap > 250) * gap)] if (gap > 250).any() else None

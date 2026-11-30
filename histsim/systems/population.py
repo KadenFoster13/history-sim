@@ -181,6 +181,7 @@ class Population(System):
         famine_cells = _grow(pop, cap, mode, dt, cfg.farmer_growth, cfg.forager_growth,
                              0.5 ** (dt / cfg.famine_halving_years), HERDING)
         famine = float(famine_cells.sum())
+        state.tables["famine"] = famine_cells + lost_fleeing      # deaths per cell this step, for the states
         self._drought_toll(state, famine_cells + lost_fleeing, fled)
         state.stats["flight_deaths_per_year"] = float(lost_fleeing.sum()) / dt
 
