@@ -907,7 +907,10 @@ class States(System):
         lose, win = records[loser], records[winner]
         people_left = float(state.cells["population"][own == loser].sum())
         cells_left = int((own == loser).sum())
-        if cells_left == 0 or people_left < 0.3 * self.people[winner] or cells_left < cells_for(8, self.scale):
+        # (a state founded since the last summary isn't in `people` yet: count its land now)
+        winner_people = (float(self.people[winner]) if winner < len(self.people)
+                         else float(state.cells["population"][own == winner].sum()))
+        if cells_left == 0 or people_left < 0.3 * winner_people or cells_left < cells_for(8, self.scale):
             own[own == loser] = winner          # the whole state is taken
             self._end_state(state, loser, f"conquered by {win['title']}")
             self._patch_distances(state, own == winner)
@@ -1455,7 +1458,8 @@ class States(System):
     def _notable(self, a, b):
         """Worth a line in the chronicle: a big state (in absolute terms and in its world)."""
         bar = max(NOTABLE, self._world_people * self._notable_share)
-        return self.people[a] >= bar or self.people[b] >= bar
+        n = len(self.people)                 # a state founded since the last summary counts as small
+        return (a < n and self.people[a] >= bar) or (b < n and self.people[b] >= bar)
 
     # ----------------------------------------------------------------- stats
     def _stats(self, state):

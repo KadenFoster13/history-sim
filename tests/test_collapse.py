@@ -61,6 +61,19 @@ class CollapseTests(unittest.TestCase):
         finally:
             st.config = old
 
+    def test_conquest_by_a_state_newer_than_the_summary(self):
+        # A state founded since the last summary has no entry in `people` yet: taking a
+        # capital from it or by it must still work (two crashes seen in Earth runs).
+        st = self.sim.state
+        own = st.cells["state"]
+        loser = self._state()
+        self.states._summary(st)
+        cells = np.flatnonzero(own.ravel() == loser)
+        winner = self.states._found(st, int(cells[0]), radius=0)
+        self.assertGreaterEqual(winner, len(self.states.people))     # not summarised yet
+        self.assertIsInstance(self.states._notable(loser, winner), bool)
+        self.states._capital_falls(st, loser, winner)                 # must not fail
+
 
 if __name__ == "__main__":
     unittest.main()
