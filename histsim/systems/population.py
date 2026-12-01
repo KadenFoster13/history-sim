@@ -47,6 +47,25 @@ def _by_biome(biome, table, default):
     return lookup[biome]
 
 
+# Wild staples settled foragers harvested and stored: grains and pulses (not teosinte, a
+# poor wild food, nor roots and fruit, which don't keep).
+WILD_STAPLES = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "legume")
+
+
+def wild_harvest(world):
+    """0..1 per cell: how well the best storable wild staple growing natively there suits it."""
+    from worldgen import SPECIES
+    native = getattr(world, "species_native", None)
+    suit = getattr(world, "species_suitability", None)
+    out = np.zeros(world.ocean.shape, np.float32)
+    if native is None or suit is None:
+        return out
+    for i, sp in enumerate(SPECIES):
+        if sp.key in WILD_STAPLES:
+            np.maximum(out, np.where(native[i], suit[i], 0).astype(np.float32), out=out)
+    return out
+
+
 def plant_growth(temperature_c, precip_mm):
     """Net plant growth, g/m2/yr (the 'Miami model': limited by warmth or by rain)."""
     by_warmth = 3000 / (1 + np.exp(1.315 - 0.119 * temperature_c))
@@ -75,6 +94,11 @@ class Population(System):
         self.rivers = np.asarray(rivers, np.float32)
         self.base_temp = self.shelf.fill(world.temperature_c.astype(np.float32), world)
         self.base_precip = self.shelf.fill(world.precip_mm.astype(np.float32), world)
+        # Wild harvests: where a storable wild staple grows natively (wild cereals, wild rice,
+        # wild pulses), foragers can gather and store a year's food in weeks and live in
+        # villages (the Natufians on wild wheat and barley); 0..1 per cell.
+        self.wild_harvest = self.shelf.fill(wild_harvest(world), world)
+        state.tables["wild_harvest"] = self.wild_harvest
 
         pop = state.add_layer("population", np.float32, record="snapshot")
         state.add_layer("subsistence", np.uint8, record="changes")
@@ -122,6 +146,8 @@ class Population(System):
                        np.ascontiguousarray(base).ravel(), np.ascontiguousarray(factor).ravel(), self.openness.ravel(),
                        np.ascontiguousarray(self.aquatic, np.float32).ravel(), self._coast.ravel(), self.area.ravel(),
                        cfg.forager_density_per_npp, cfg.coast_bonus, cap.ravel())
+        if cfg.wild_harvest_bonus > 0:
+            cap = (cap * (1 + cfg.wild_harvest_bonus * self.wild_harvest)).astype(np.float32)
         # Fish and waterfowl don't depend on the rain where the river runs: a big river or
         # lake feeds some foragers even through desert (the Nile, the Euphrates, the Indus).
         unfrozen = (self.base_temp + off) > -2

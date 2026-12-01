@@ -845,6 +845,13 @@ class Farming(System):
                           * self.suit[i].ravel()[cells]
                           * crowding.ravel()[cells] ** 3 / sp.difficulty * (0.15 + sp.food)
                           * np.where(farms_anything.ravel()[cells], cfg.farmer_domestication_bonus, 1.0))
+                # Settled foragers who already live by harvesting wild staples tame them
+                # (the Natufians and wild wheat), the more so the easier the wild plant turns
+                # into a crop (/ difficulty^2): wild sorghum was harvested for ~3,000 years at
+                # Nabta Playa before tamed forms appear.
+                harvest = state.tables.get("wild_harvest")
+                if harvest is not None and cfg.wild_harvest_taming > 0 and self.is_crop[i]:
+                    hazard = hazard * (1 + cfg.wild_harvest_taming / sp.difficulty ** 2 * harvest.ravel()[cells])
                 keeper = KEEPERS.get(sp.key)
                 if keeper is not None:
                     hazard = hazard * np.where(keepers[keeper].ravel()[cells], 1.0, cfg.animal_keeper_share)

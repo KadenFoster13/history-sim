@@ -2,6 +2,8 @@
 Run: python -m unittest discover tests"""
 import unittest
 
+import numpy as np
+
 import worldgen
 from worldgen import SPECIES
 
@@ -51,3 +53,19 @@ class StapleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WildHarvestTests(unittest.TestCase):
+    def test_wild_staples_feed_foragers(self):
+        from histsim.systems.population import wild_harvest
+        harvest = wild_harvest(WORLD)
+        self.assertGreater(float(harvest.max()), 0.5)                  # some native wild grain
+        self.assertTrue(((harvest >= 0) & (harvest <= 1)).all())
+        caps = []
+        for bonus in (0.0, 1.0):
+            sim = Simulation(WORLD, seed=1, systems=default_systems(), config=DEFAULT.copy(wild_harvest_bonus=bonus))
+            sim.run(1)
+            caps.append(sim.state.cells["forager_capacity"].copy())
+        used = sim.state.tables["wild_harvest"]       # as the sim uses it (exposed shelf filled in)
+        self.assertTrue((caps[1][used > 0.5] > caps[0][used > 0.5]).any())
+        self.assertTrue(np.allclose(caps[1][used == 0], caps[0][used == 0]))
