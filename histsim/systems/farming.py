@@ -1159,7 +1159,8 @@ def _seasonal_suitability(world, is_crop, land):
     coldest = getattr(world, "coldest_month_c", None)
     if warmest is None or coldest is None:
         return out
-    fields = ("ocean", "lake", "biome", "elevation_m", "wetland", "precip_mm", "growing_months", "fresh_water")
+    fields = ("ocean", "lake", "biome", "elevation_m", "wetland", "precip_mm", "growing_months", "fresh_water",
+              "coldest_month_c")      # frost-tender species fade out with cold winters (worldgen 1.6.16)
     # Warm-season crops (comfortable from 14 C up: rice, maize, sorghum, tropical roots) gain
     # from summer heat; cool-season crops (comfortable up to 20 C: wheat, rye) from winter
     # sowing in warm climates. Not the other way round: Siberia's summer doesn't make wheat
