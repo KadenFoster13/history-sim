@@ -102,8 +102,15 @@ class Settlements(System):
         # farmers (and some herders) who feed townspeople. Compiled, cell by cell.
         complexity = np.empty(pop.shape)
         farm_pop = np.empty(pop.shape)
+        # Hemmed-in farmland (a river oasis in desert, a valley between mountains and sea)
+        # packs its people together: towns come sooner there, as states do (Carneiro).
+        polity = state.tables.get("polity")
+        circ = getattr(polity, "circumscribed", None)
+        soon = (np.ones(pop.shape) if circ is None
+                else 1 - cfg.town_circumscription_sooner * np.asarray(circ, np.float64))
         _town_inputs(since.ravel(), mode.ravel(), pop.ravel(), state.year, FARMING, HERDING,
-                     cfg.town_delay_years, cfg.town_ramp_years, complexity.ravel(), farm_pop.ravel())
+                     cfg.town_delay_years, cfg.town_ramp_years, np.ascontiguousarray(soon).ravel(),
+                     complexity.ravel(), farm_pop.ravel())
         r = max(1, round(cfg.hinterland_km / state.world.grid.km_per_px))
         hinter = _box(farm_pop, r, np.add)
         # The hinterland's density counts the land that feeds people, not the desert or
@@ -345,14 +352,14 @@ class Settlements(System):
 
 
 @njit(cache=True, parallel=True)
-def _town_inputs(since, mode, pop, year, farming, herding, delay, ramp, complexity, farm_pop):
+def _town_inputs(since, mode, pop, year, farming, herding, delay, ramp, soon, complexity, farm_pop):
     never = np.int32(-(2 ** 31))
     for i in prange(since.shape[0]):
         m = mode[i]
         if since[i] == never and m == farming:
             since[i] = year
         age = year - since[i] if since[i] != never else 0
-        t = min(max((age - delay) / ramp, 0.0), 1.0)
+        t = min(max((age - delay * soon[i]) / (ramp * soon[i]), 0.0), 1.0)
         complexity[i] = t * t * (3 - 2 * t)
         farm_pop[i] = pop[i] if m == farming else (0.3 * pop[i] if m == herding else 0.0)
 

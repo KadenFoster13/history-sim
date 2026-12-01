@@ -140,6 +140,7 @@ class SimConfig:
     town_min: float = 2000.0            # people in a place to count as a (named) town
     town_delay_years: float = 2000.0    # years of farming before towns can start to appear
     town_ramp_years: float = 3000.0     # ... and before they reach their full potential
+    town_circumscription_sooner: float = 0.4  # ... up to this share sooner on hemmed-in farmland (see circumscription_sooner)
     hinterland_km: float = 160.0        # a central place draws on the land about this far around it
     urban_share_max: float = 0.09       # most of a dense hinterland's people that live in its central places
     urban_density_ref: float = 3.0      # hinterland people per km2 for the full urban share
