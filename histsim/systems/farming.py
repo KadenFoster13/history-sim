@@ -600,6 +600,9 @@ class Farming(System):
             if extra is not None:   # the early-Holocene monsoon's added rain, as a share of today's
                 precip = precip + extra / np.maximum(state.world.precip_mm, 50.0)
             precip = np.ascontiguousarray(precip, np.float32)
+            # Floods fail with the rain upstream (abrupt droughts: the low Niles of ~2200 BCE).
+            ff = getattr(climate, "flood_factor", None)
+            self._flood_now = self.flood if ff is None else (self.flood * ff).astype(np.float32)
             cold = np.ascontiguousarray(climate.temperature_offset_c, np.float32)
         else:
             precip = np.ones(land.shape, np.float32)
@@ -612,7 +615,7 @@ class Farming(System):
                          *self._ceiling_inputs(state),
                          np.zeros(1, np.float32) if intensity is None else intensity.ravel(),
                          intensity is not None, self._raided(state, self._cleared_arable(state)).ravel(),
-                         self.flood.ravel(),
+                         getattr(self, "_flood_now", self.flood).ravel(),
                          self.grazing.ravel(), self.fish.ravel(),
                          self.area.ravel(), cfg.farmer_density, cfg.herder_density, cfg.flood_yield,
                          cfg.mixed_herds, cfg.fish_density, cap.ravel(), mode.ravel())
@@ -753,7 +756,8 @@ class Farming(System):
                            cfg.irrigated_ceiling, cfg.paddy_ceiling, cfg.ceiling_quality_ref,
                            cfg.ceiling_quality_power, cfg.ceiling_quality_min, cfg.ceiling_quality_max], np.float64)
         return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet, self.irrigable.ravel(),
-                self.dryness.ravel(), self.flood.ravel(), self.flood_dry.ravel(), self.slope.ravel(),
+                self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
+                self.slope.ravel(),
                 self.stream.ravel(), self._quality_arable(state).ravel(), consts)
 
     def _quality_arable(self, state):
