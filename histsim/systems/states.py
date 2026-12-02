@@ -563,7 +563,7 @@ class States(System):
         cfg = state.config
         climate = state.climate
         droughts = getattr(climate, "droughts", None) if climate is not None else None
-        if not droughts or cfg.migration_rate <= 0:
+        if not droughts or cfg.great_migration_rate <= 0:
             return
         from worldgen.earth import great_circle_km
         world = state.world
@@ -587,7 +587,7 @@ class States(System):
             stressed = inside & (mode == HERDING) & (pop > cap)
             if float(pop[stressed].sum()) < cfg.migration_min_people:
                 continue
-            if self.rng.random() >= 1 - np.exp(-cfg.migration_rate * self.every):
+            if self.rng.random() >= 1 - np.exp(-cfg.great_migration_rate * self.every):
                 continue
             mc = int(np.bincount(cult[stressed], weights=pop[stressed]).argmax())
             if mc == 0:

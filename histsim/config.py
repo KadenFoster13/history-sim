@@ -193,7 +193,7 @@ class SimConfig:
     surge_military: float = 2.0         #   its riders fighting this many times their numbers,
     surge_aggression: float = 1.5       #   and warlike; bordering nomad states submit to it
     settle_share: float = 0.6           # after a surge, a nomad state this much farmers takes up their culture
-    migration_rate: float = 0.03        # yearly chance stressed herders in a great drought migrate en masse,
+    great_migration_rate: float = 0.03  # yearly chance stressed herders in a great drought migrate en masse,
     migration_min_people: float = 1e5   #   if this many herders there exceed what their land feeds;
     migration_share: float = 0.3        #   this share of that people moves,
     migration_km: float = 800.0         #   into farmland within this distance of the drought,
