@@ -977,6 +977,81 @@ neither 1300 nor 1400 is expected to match exactly):
    long time) wearing down cohesion, so crowded states fall into civil war and break up
    (secular cycles), and dark ages after.
 
+### Phase 5: religions, rulers and the chronicle (plan, 2026-12-01)
+Phase 6 is built and Earth stands at 1.60x (12-seed baseline); the open calibration
+gaps (section 12, latest rows) stay open and are looked at again in step 5. Steps, each
+checked with `histsim score` on six Earth seeds at 1300 CE and on worlds 31 and 22:
+1. **Religions**: folk faiths of each culture at year 0; organised religions founded
+   in towns and states (a founder, a name, a few tenets), spreading along trade routes,
+   through conquest and through rulers' conversion, splitting into sects, and shaping
+   cohesion (a ruler of another faith than the people loses some) and war.
+2. **Key figures and dynasties**: named rulers with reign lengths, heirs and
+   successions (succession crises feeding civil war), dynasties founded and ended, and
+   a few great rulers, generals and prophets whose skill shifts cohesion, conquest and
+   discovery for their lifetime.
+3. **Culture traits** (added 2026-12-01; see 'Later: culture traits' below).
+4. **The chronicle**: a written history built from events (rises and falls, reigns,
+   wars, plagues, foundings, discoveries), in each people's own names.
+5. **Check and calibrate**: the whole of phase 5 against Earth (states' sizes and
+   lifetimes, where faiths start and how far they spread) and generated worlds.
+
+### Later: culture traits (noted 2026-12-01)
+Now a culture is a name, a language and a language family: it decides who people are
+and how they merge and split, but not how they behave. Behaviour comes only from
+circumstances (herders raid, dense farmers build states, technology). Real peoples
+also carried habits that outlasted their circumstances and shaped what they did:
+Rome's and Assyria's militarism, Phoenician and Swahili trade, Polynesian voyaging,
+Egyptian and Chinese traditions of administration, horse culture kept by peoples who
+left the steppe.
+- **Traits as a few values (0..1)**, not labels: martial (war chance, army strength,
+  raids), mercantile (trade volume, trading towns), seafaring (sea travel and, in
+  phase 7, colonisation), centralised (state cohesion, how far rule reaches,
+  administration), pious (faith's hold, conversion, resisting other faiths; ties to
+  step 1), open (taking up neighbours' technology and faiths).
+- **They emerge, not set**: each drifts toward what its people's life rewards
+  (herding and frontier wars make martial, coasts and trade routes mercantile and
+  seafaring, long-lived states centralised), slowly and with chance; daughter cultures
+  inherit their parent's with a little drift; assimilated peoples pass on a share. A
+  trait outlasts the conditions that made it, which is the point: Rome stays martial
+  after its frontier wars are won.
+- **Small effects first** (a few tens of per cent at the extremes), since traits feed
+  back on themselves (martial peoples win wars, grow, stay martial); checked that
+  runs still differ by seed rather than one trait winning every world.
+- **Where:** systems/culture.py holds them; states, war and trade read them; the
+  viewer gets a map mode and the chronicle can call a people warlike.
+- **When:** phase 5 step 3, after religions (piety needs a faith) and rulers, before
+  the chronicle; it can move later if phase 5 runs long.
+
+### Later: Earth's lessons for generated worlds (noted 2026-12-01)
+Calibrating Earth added things every world now has: the early-Holocene monsoon (green
+Sahara), the 8.2 ka and 4.2 ka events, frost-tender crops, slower-taming tropical
+grain, flood timing (`flood_summer`), soil exhaustion and salt, wild harvests and
+dairying. Generated worlds also already get climate leaching (tropical oxisols, cold
+podzols), volcanic soils on arcs and hotspots, and picked homelands with set reaches.
+Other pieces are Earth's real data (worldgen earth_data.py), where generated worlds
+have no stand-in. Each could be made from what the generator already models (plates,
+winds, ice-age ice sheets, climate):
+- **Old shields** (Canadian, Fennoscandian, Brazilian, African): continental cores far
+  from any collision for a long time get old, leached, poor soil; where ice sheets
+  scoured them, thin soil and many lakes (earth_data SOILS shields, LAKES).
+- **Loess and black earths**: dust blown downwind of ice-age ice sheets and deserts
+  makes deep rich soil (the Loess Plateau, Ukraine, the Midwest); grassland soils
+  (chernozems) rich too.
+- **Flood basalts**: rich black soils on some old lava plateaus (the Deccan).
+- **Fire-kept grasslands**: humid continental interiors with a dry season or drought
+  years stay grassland where the climate alone grows forest (the prairie, the Pampas;
+  GRASSLANDS).
+- **Rift valleys and their lakes** where plates pull apart (East Africa).
+- **Wild homelands from climate**: wild grains' homelands picked where winter-rain,
+  dry-summer climates favour big-seeded annuals (the Fertile Crescent, other
+  Mediterranean climates), and ranges cut by deserts and mountains the way Earth's
+  are (HOMELANDS, REACH_KM), so taming hearths come from the land, not chance.
+Not portable: Earth's real ores and gorges are its own; real elevation and climate
+are what generated terrain and climate already model. Generated worlds should, over
+many seeds, look like Earth on average (outliers per world are fine), so each change
+is checked on worlds 31 and 22 and a handful of seeds (farming hearths, kingdoms,
+population). A worldgen round of its own, after phase 5 or alongside O2.
+
 ### Wild plants and animals (worldgen 1.1)
 Each world gets domesticable species with climate ranges and native homelands, blocked
 by oceans and mountains, so not every continent gets every species:
@@ -1148,8 +1223,9 @@ Each phase ends with something to run, watch and graph.
 | O1 (part 1 built) | Optimization pass: land-only cells, float32, numba kernels, incremental summaries (section 4). Part 1 (speed changes that keep histories identical) is built; part 2 (land-only arrays, compiled growth and migration, checked against seed spread) is moved after phase 6 | The same histories, ~5x faster |
 | 6 (built) | Disease, epidemics, climate shocks, disasters; nomads and migrations; collapse cycles (moved before phase 5 on 2026-11-28: its die-offs and collapses are the brake calibration lacked; plan in section 5, 'Phase 6') | Plagues, droughts, steppe invasions, dark ages |
 | O1 part 2 (partly built) | Fifth round (0.10.4) undid calibration's slowdown; the rest (land-only arrays, compiled growth and migration, checked against seed spread) is handled with O2 | Faster runs, same kind of histories |
-| 5 | Religions and ideologies; key figures and dynasties; the chronicle | Faiths founded and spreading, named rulers, a written history |
+| 5 | Religions and ideologies; key figures and dynasties; culture traits; the chronicle (plan in section 5, 'Phase 5') | Faiths founded and spreading, named rulers, warlike and trading peoples, a written history |
 | O2 | Optimization pass: re-profile and fix what phases 6 and 5 added, plus the rest of O1 part 2 (land-only arrays, compiled growth and migration) | Faster runs |
+| Worldgen round | Earth's lessons for generated worlds: old shields, loess and black earths, flood basalts, fire-kept grasslands, rift lakes, wild homelands from climate (section 5, 'Later: Earth's lessons for generated worlds'); after phase 5 or alongside O2 | Generated worlds with Earth-like soils, grasslands and farming hearths |
 | 7 | Navigation, exploration, island settlement, colonisation | Explorers crossing oceans, colonial empires |
 | 8 | Industrialisation, modern states and ideologies, world wars, globalisation, the near future | The modern world taking shape |
 | O3 | Game pass: simulation and viewer separated, rendering, start time, memory, compiled-core decision | A smooth map while history runs |
@@ -1214,6 +1290,7 @@ Each phase ends with something to run, watch and graph.
 
 | Date | Decision |
 |---|---|
+| 2026-12-01 | Phase 5 planned (section 5, 'Phase 5'): religions, key figures and dynasties, culture traits, the chronicle, then check and calibrate. Two ideas added for later: culture traits (martial, mercantile, seafaring, centralised, pious, open; drifting from how a people lives and outlasting it; small effects first), placed as phase 5 step 3; and Earth's lessons for generated worlds (old shields, loess and black earths, flood basalts, fire-kept grasslands, rift lakes, wild homelands picked from climate), a worldgen round after phase 5 or alongside O2 |
 | 2026-12-01 | Mixed farmers milk too (histsim 0.10.17). Since dairying (0.10.14) Anatolia was 44% herding cells and 2.8M at 1300 CE (HYDE 4.4M): a cell lives by herding when herds alone feed more than farming plus its flocks, mixed farmers counting `mixed_herds` 0.3 of what herders would; dairying x1.6 both, so land where farming fed 70-112% of herding turned to herds. Where farmers know dairying their flocks now count `dairy_mixed_herds` 0.6 (milked flocks on fallow, stubble and upland pasture: agro-pastoral villages held the dry plateaus until nomads came). Earth, seeds 1-6, 1300 CE: Anatolia 2% herding, 5.3M; Iran 83% (89%), 2.0M; the steppe 69% herding (83%), 13.0M (10.8M): Russia and Ukraine 14.7 (8.8, target 6.2); the Middle East 12.9 (10.6), Europe 66.7 (59.1), Sub-Saharan Africa 42.9 (35.0); mean error 1.60x (1.58x), 8 of 13 in band (5), world 420M. Generated worlds to 1 CE: 425M |
 | 2026-12-01 | When rivers flood (worldgen 1.6.18, histsim 0.10.16). Since 0.10.13 the Nile salted (soil ~0.54) like southern Mesopotamia, though Egypt farmed its floodplain 5,000 years without salt: its flood comes in late summer, after the harvest, soaks the basins and drains, flushing salt; the Tigris and Euphrates flood in spring with the crops in the field, so farmers kept it out and watered by canal. Exempting all floodplains from salt also stopped Mesopotamia's. worldgen now gives each cell `flood_summer` (0..1): the share of the water passing it that fell in the calendar's summer half upstream, accumulated down the drainage (on Earth from its real months; Earth's `winter_rain` counts each place's coldest six months, which calls a monsoon's cooler rainy months winter and put the Nile at 0.36). Earth: the Nile 0.78, the Ethiopian highlands 0.84, the Tigris and Euphrates 0.27, the Indus 0.56, the Yellow River 0.87, the Ganges 0.83. history-sim: a flood flushes salt from the land it covers from `salt_flush_from` 0.4 of summer water to `salt_flush_full` 0.7. Earth, seeds 1-6, 1300 CE: the Nile 3.15M (2.52M), soil ~0.9; southern Mesopotamia still salts (~0.5); Egypt's first kingdom ~2050 BCE (~1350); mean error 1.58x (12-seed baseline 1.60x), world 397M; the Middle East 10.6 (Anatolia and Iran given to herding by dairying, open). Generated worlds to 1 CE: 407M |
 | 2026-12-01 | A 12-seed baseline (histsim 0.10.15, worldgen 1.6.17). Earth, seeds 1-12, 1300 CE: mean error 1.60x, 5 of 13 in band, world 380M; Europe 61.1, Russia 9.3, China 89.3, India 69.4, SE Asia 22.5, Indonesia 5.0, Japan and Korea 11.9, North Africa 6.6, Middle East 10.4, Sub-Saharan Africa 33.5, Mesoamerica 5.4, South America 27.7, North America 7.9. Seeds 1-6 alone read 1.60x and seeds 7-12 1.61x: within one version a six-seed mean is steadier than the ~0.1 version-to-version swings suggested, so those swings were partly real effects of the changes (the soil and salt change, 0.10.13, likely cost ~0.05-0.1, mostly in the Middle East). Seed to seed a region varies a lot (standard deviation: Europe 5.6M, India 10.7M, China 6.1M, Sub-Saharan Africa 12.4M, South America 8.7M, Middle East 1.1M), so a six-seed regional mean is uncertain by about +-2.3M (Europe), +-4.4M (India), +-5.1M (Africa), +-0.4M (Middle East): regional changes smaller than about twice that are noise |
