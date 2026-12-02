@@ -542,6 +542,13 @@ class Farming(System):
         self.wet_grain = next((i for i, sp in enumerate(SPECIES) if sp.key == "wet_grain"), None)
         state.add_layer("tamed", np.uint32, record="changes")   # bit i set = uses SPECIES[i]
         state.add_layer("intensity", np.float32, record="snapshot")
+        state.add_layer("soil", np.float32, fill=1.0, record="snapshot")    # soil health (1 = unworn)
+        # How fast farmed soil wears: poor soils fastest, and hot, wet climates leach them
+        # (the Amazon, the Congo, Brazil's shield: slash-and-burn needs 10-20 years of fallow).
+        poor = np.clip((0.75 - world.soil_fertility) / 0.5, 0, 1)
+        hot_wet = (np.clip((world.temperature_c - 16) / 8, 0, 1) * np.clip((world.precip_mm - 800) / 800, 0, 1))
+        self._wear = (poor * (0.3 + 0.7 * hot_wet)).astype(np.float32)
+        self._dung_bits = sum(1 << k for k, sp in enumerate(SPECIES) if sp.key in ("cattle", "sheep_goat", "pig"))
         state.cells["maturity"] = np.zeros((self.n,) + world.ocean.shape, np.float32)
         state.record_modes["maturity"] = "none"
         state.tables["farming"] = self
@@ -761,11 +768,55 @@ class Farming(System):
                 self.stream.ravel(), self._quality_arable(state).ravel(), consts)
 
     def _quality_arable(self, state):
-        """Arable share for the ceiling's land quality: rice farmers' marshes count undrained."""
+        """Arable share for the ceiling's land quality: rice farmers' marshes count undrained;
+        worn or salted soil counts for less (x sqrt(soil): the ceiling falls with soil health)."""
         if self.wet_grain is None:
-            return self.arable_eff
-        rice = self.has(state, self.wet_grain)
-        return np.where(rice, np.minimum(self.arable_eff * self._undrain, 1), self.arable_eff).astype(np.float32)
+            out = self.arable_eff
+        else:
+            rice = self.has(state, self.wet_grain)
+            out = np.where(rice, np.minimum(self.arable_eff * self._undrain, 1), self.arable_eff)
+        soil = state.cells.get("soil")
+        if soil is not None:
+            out = out * np.sqrt(soil)
+        return out.astype(np.float32)
+
+    def _wear_soil(self, state):
+        """Hard-worked farmland wears out, poor and leached soils fastest; irrigated dry land
+        salts up (southern Mesopotamia from ~2400 BCE). A flood's silt, manure and rotation,
+        and paddies keep soil whole; land farmed lightly or left alone recovers (fallow,
+        regrowing forest; salt only over centuries)."""
+        cfg, dt = state.config, self.every
+        soil = state.cells["soil"]
+        intensity = state.cells["intensity"]
+        mode = state.cells["subsistence"]
+        farmed = mode == FARMING
+        work = np.where(farmed, np.clip((intensity - cfg.soil_work_from) / (1 - cfg.soil_work_from), 0, 1), 0)
+        keep = np.clip(getattr(self, "_flood_now", self.flood) / 0.4, 0, 1)            # silt each year
+        # Mixed farmers dung their fields: farmers who keep cattle, sheep and goats or pigs
+        # manured from the start (Neolithic Europe ~5500 BCE, isotopes in charred grain).
+        tamed = state.cells["tamed"]
+        livestock = (tamed & np.uint32(self._dung_bits)) != 0
+        keep = np.maximum(keep, cfg.manure_keeps_soil * livestock)
+        if "tech" in state.cells:
+            keep = np.maximum(keep, cfg.manure_keeps_soil * self.knows(state, "manuring"))
+            canals = self.knows(state, "canals")
+        else:
+            canals = np.zeros(state.shape, bool)
+        paddy = (self.has(state, self.wet_grain) & canals if self.wet_grain is not None
+                 else np.zeros(state.shape, bool))
+        keep = np.where(paddy, 1.0, keep)
+        wear = cfg.soil_exhaustion * self._wear * work * (1 - keep)
+        # Salt: canal water on dry land (not a river's own flood, nor a flooded paddy, which
+        # flush it).
+        salt = cfg.soil_salting * self.irrigable * self.dryness * canals * work * ~paddy
+        # Farmers live with salt: alternate-year fallow lets the water table drop, and barley
+        # stands salt wheat can't (southern Mesopotamia's yields fell by half to two-thirds
+        # from ~2400 BCE, then held). Salting stops at salt_floor.
+        salt = salt * np.clip((soil - cfg.salt_floor) / 0.1, 0, 1)
+        rest = cfg.soil_recovery * np.where(farmed, 1 - work, 1.0)
+        rest = np.where(salt > 0, rest * 0.2, rest)                    # salt leaves slowly
+        soil += (dt * (rest * (1 - soil) - (wear + salt) * soil)).astype(np.float32)
+        np.clip(soil, cfg.soil_floor, 1.0, out=soil)
 
     def _intensify(self, state):
         """Crowded farmland is worked harder; emptied or abandoned land lets it go."""
@@ -812,6 +863,7 @@ class Farming(System):
         keepers = {"farmers": (tamed & crop_bits) != 0, "herders": (tamed & animal_bits) != 0}
 
         self._intensify(state)
+        self._wear_soil(state)
 
         # Crops improve over the centuries after taming.
         # Slow taming is slow breeding too: maize took ~5,000 years from the first wild

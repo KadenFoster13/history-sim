@@ -69,3 +69,30 @@ class WildHarvestTests(unittest.TestCase):
         used = sim.state.tables["wild_harvest"]       # as the sim uses it (exposed shelf filled in)
         self.assertTrue((caps[1][used > 0.5] > caps[0][used > 0.5]).any())
         self.assertTrue(np.allclose(caps[1][used == 0], caps[0][used == 0]))
+
+
+class SoilTests(unittest.TestCase):
+    def test_hard_work_wears_soil_and_livestock_dung_keeps_it(self):
+        sim = Simulation(WORLD, seed=1, systems=default_systems(), config=DEFAULT)
+        sim.run(10)
+        st = sim.state
+        farming = next(s for s in sim.systems if s.name == "farming")
+        land = ~WORLD.ocean & ~WORLD.lake
+        poor = land & (farming._wear > 0.5) & (farming.flood < 0.05)
+        self.assertTrue(poor.any())
+        crop = next(k for k, sp in enumerate(SPECIES) if sp.key == "temperate_grain")
+        cattle = next(k for k, sp in enumerate(SPECIES) if sp.key == "cattle")
+        st.cells["subsistence"][poor] = 3
+        st.cells["intensity"][poor] = 1.0
+        if "tech" in st.cells:
+            st.cells["tech"][:] = 0
+        results = []
+        for bits in ((1 << crop), (1 << crop) | (1 << cattle)):
+            st.cells["tamed"][poor] = bits
+            st.cells["soil"][:] = 1.0
+            for _ in range(40):
+                farming._wear_soil(st)
+            results.append(float(st.cells["soil"][poor].mean()))
+        self.assertLess(results[0], 0.9)                 # worn without dung
+        self.assertGreater(results[1], results[0])       # livestock keeps soil
+        self.assertTrue((st.cells["soil"] >= DEFAULT.soil_floor - 1e-6).all())

@@ -93,6 +93,14 @@ class SimConfig:
     ceiling_quality_min: float = 0.15   #   at least this share (was 0.3)
     ceiling_quality_max: float = 1.5    #   and at most this (was 1.0)
     irrigated_ceiling: float = 30.0     # ... a floodplain, or dry irrigable land under a state (canals)
+    # Soil health (0..1, scales the ceiling): worn by hard work, salted by canals on dry land.
+    soil_work_from: float = 0.3         # intensity above which farming wears soil (full at 1)
+    soil_exhaustion: float = 0.01       # yearly loss on the poorest, hottest, wettest soils at full work
+    soil_salting: float = 0.0003        # yearly loss to salt on fully dry canal land at full work
+    soil_recovery: float = 0.01         # yearly recovery toward 1 on land farmed lightly or left
+    soil_floor: float = 0.2             # soil health never falls below this
+    salt_floor: float = 0.45            # salting stops at this soil health (fallow, barley): yields fall, then hold
+    manure_keeps_soil: float = 0.8      # share of wear that manure and rotation prevent
     flood_water_full_aridity: float = 0.3  # a flood's water counts fully where rain / evaporation is below this,
     flood_water_none_aridity: float = 1.0  #   not at all above this (it still brings silt; paddies always use it)
     canal_water_full_aridity: float = 0.5   # canals water dry land fully where rain / evaporation is below this,
