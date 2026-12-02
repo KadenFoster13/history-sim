@@ -813,6 +813,15 @@ class Farming(System):
         # Salt: canal water on dry land (not a river's own flood, nor a flooded paddy, which
         # flush it).
         salt = cfg.soil_salting * self.irrigable * self.dryness * canals * work * ~paddy
+        # A flood that comes after the harvest (summer-rain rivers: the Nile, the Indus in
+        # part) soaks the fields and drains away, flushing the salt; a spring flood (the
+        # Tigris and Euphrates) comes with the crops in the field and is kept out, so canals
+        # water the fields and salt builds up (worldgen's flood_summer).
+        late = getattr(state.world, "flood_summer", None)
+        if late is not None:
+            flooded = np.clip(getattr(self, "_flood_now", self.flood) / 0.4, 0, 1)
+            flush = np.clip((late - cfg.salt_flush_from) / (cfg.salt_flush_full - cfg.salt_flush_from), 0, 1)
+            salt = salt * (1 - flooded * flush)
         # Farmers live with salt: alternate-year fallow lets the water table drop, and barley
         # stands salt wheat can't (southern Mesopotamia's yields fell by half to two-thirds
         # from ~2400 BCE, then held). Salting stops at salt_floor.
