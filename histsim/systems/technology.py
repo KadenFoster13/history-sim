@@ -46,6 +46,7 @@ class Technology(System):
         self.every = cfg.tech_every
         self.scale = cell_scale(world, cfg)
         self.rng = state.rng.get("technology")
+        self.ready = {}              # tech -> first year anyone could find it (its methods start maturing)
         self.kpp = world.grid.km_per_px
         h, w = world.ocean.shape
         self.n = h * w
@@ -240,6 +241,11 @@ class Technology(System):
             where = np.flatnonzero(usable & ~known & b)
             if not len(where):
                 continue
+            # Its methods must mature first: nobody finds it until `lag` years after anyone
+            # first could (smiths worked copper for millennia before anyone smelted iron).
+            ready = self.ready.setdefault(t.key, state.year)
+            if state.year - ready < t.lag:
+                continue
             # Only places far from anyone who knows it can find it anew: nearer ones will
             # learn it by spread, so they don't take the chances of distant, isolated peoples
             # (Mesoamerica's own writing and fields, while the Old World's spread).
@@ -252,7 +258,6 @@ class Technology(System):
                     continue
             weight = base[where] * np.maximum(contact[where], 1e-9) ** t.crowd
             hazard = float(weight.sum()) / (t.rarity * cfg.tech_years)      # per year
-            hazard = hazard / (1 + hazard * t.lag)          # never faster than its methods mature
             if rng.random() >= 1 - np.exp(-hazard * dt):
                 continue
             pick = int(where[rng.choice(len(where), p=weight / weight.sum())])

@@ -170,6 +170,17 @@ def cmd_score(args):
         if run.meta["world_seed"] != 0:
             raise SystemExit(f"{run.meta['world_seed']}: score compares Earth runs only (world 0)")
     width = runs[0].meta["world_width"]
+    if args.timeline:
+        from .analysis.hyde import TIMELINE_YEARS, timeline
+        last = min(run.meta["last_year"] for run in runs)
+        pops = {}
+        for y in TIMELINE_YEARS:
+            sy = y + 9_999 if y > 0 else y + 10_000
+            if sy <= last:
+                pops[y] = np.mean([run.layers_at(sy)["population"].astype(np.float64) for run in runs], axis=0)
+        for line in timeline(pops, args.hyde, width, cache_dir="world_cache"):
+            print(line)
+        return
     year = args.year + 9_999 if args.year > 0 else args.year + 10_000     # no year 0: 1 CE = year 10,000
     pop = np.mean([run.layers_at(year)["population"].astype(np.float64) for run in runs], axis=0)
     hyde = load_hyde(args.hyde, args.year, width, cache_dir="world_cache")
@@ -254,6 +265,8 @@ def main(argv=None):
     score_p.add_argument("--hyde", required=True, help="folder with HYDE 3.3 <year>_pop.zip files")
     score_p.add_argument("--year", type=int, default=1300, help="real year, CE (default 1300)")
     score_p.add_argument("--map", help="also save a sim/HYDE ratio map to this PNG")
+    score_p.add_argument("--timeline", action="store_true",
+                         help="instead: sim/HYDE by region at 5000 BCE ... 1300 CE (HYDE files present)")
     score_p.set_defaults(func=cmd_score)
 
     info = sub.add_parser("info", help="summarise a saved run")

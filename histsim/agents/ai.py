@@ -27,6 +27,7 @@ class Neighbour:
     same_family: bool           # their rulers' language is related to ours
     threat: float               # how much stronger they are than us overall (their power / ours)
     refugees: float = 0.0       # famine refugees between us lately, as a share of the smaller's people
+    faith: int = 0              # 1 = one universal faith, -1 = differing organised faiths, 0 = neither
 
 
 @dataclass
@@ -64,6 +65,7 @@ class StateAI:
                 # newcomers seize land (the Goths after 376).
                 desire += cfg.refugee_war * min(nb.refugees / cfg.refugee_war_share, 1.0)
                 desire *= s.aggression * (1.6 if nb.their_wars else 1.0) * (0.7 if nb.same_family else 1.0)
+                desire *= cfg.holy_war if nb.faith < 0 else (cfg.faith_peace if nb.faith > 0 else 1.0)
                 desire *= min(1.0, nb.border / 4)          # a few border cells: little to gain
                 if desire > best_desire:
                     best, best_desire = nb, desire

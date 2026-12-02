@@ -244,6 +244,11 @@ class Cultures(System):
             _assimilation_chance(best_c.ravel(), best_s.ravel(), strength.ravel(), count.ravel(),
                                  people.ravel(), cfg.assimilation_rate, cfg.cohesion_rate,
                                  self.scale * rounds, dt, chance.ravel())
+            # A people sharing the newcomers' faith gives way more readily (systems/religion.py).
+            religion = state.tables.get("religion")
+            if religion is not None and cfg.faith_assimilation > 0 and len(religion.culture_faith) > int(best_c.max()):
+                cf = religion.culture_faith[best_c]
+                chance *= np.where((best_c > 0) & (cf > 0) & (state.cells["faith"] == cf), 1 + cfg.faith_assimilation, 1.0)
             flip = hits(rng, people & (best_c > 0), chance)
             cult[flip] = best_c[flip]
 

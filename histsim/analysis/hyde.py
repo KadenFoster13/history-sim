@@ -134,3 +134,50 @@ def ratio_map(sim_population, hyde, ocean, out, title):
     fig.tight_layout()
     fig.savefig(out, dpi=90)
     plt.close(fig)
+
+
+TIMELINE_YEARS = (-5000, -4000, -3000, -2000, -1000, 0, 1000, 1300)
+
+
+def timeline(pops, folder, width=800, cache_dir=None):
+    """Sim against HYDE 3.3 by region at several years: `pops` maps a real year to the mean
+    sim population map then. HYDE before 1 CE is itself a reconstruction (back-cast from
+    land use and growth assumptions), so a region counts as fine within 2x before 1 CE and
+    1.5x after. Returns printable lines."""
+    import os
+    from .earth_targets import REGIONS, region_owner
+    years = [y for y in sorted(pops) if os.path.exists(os.path.join(folder, f"{_hyde_name(y)}_pop.zip"))
+             or os.path.exists(os.path.join(folder, f"popc_{_hyde_name(y)}.asc"))]
+    if not years:
+        return ["no HYDE files for these years"]
+    owner = None
+    cols = {}
+    for y in years:
+        hyde = load_hyde(folder, y, width, cache_dir)
+        sim = pops[y]
+        if owner is None:
+            owner = region_owner(sim.shape)
+        col = {"World": (float(sim.sum()), float(np.nansum(hyde)))}
+        for name in REGIONS:
+            here = owner == name
+            col[name] = (float(sim[here].sum()), float(np.nansum(hyde[here])))
+        cols[y] = col
+    def head(y):
+        return f"{-y} BCE" if y < 0 else f"{y} CE"
+    lines = ["sim / HYDE 3.3 (x); fine within 2x before 1 CE and 1.5x after (* = outside)",
+             f"{'region':24s}" + "".join(f"{head(y):>11s}" for y in years)]
+    for name in ["World"] + list(REGIONS):
+        cells = []
+        for y in years:
+            a, b = cols[y][name]
+            r = a / max(b, 1.0)
+            out = abs(np.log2(max(r, 1e-6))) > (1.0 if y < 0 else np.log2(1.5))
+            cells.append(f"{r:9.2f}{'*' if out else ' '} ")
+        lines.append(f"{name:24s}" + "".join(cells))
+    summary = []
+    for y in years:
+        errs = [abs(np.log2(max(cols[y][n][0], 1) / max(cols[y][n][1], 1))) for n in REGIONS]
+        fine = sum(e <= (1.0 if y < 0 else np.log2(1.5)) for e in errs)
+        summary.append(f"{head(y)} {2 ** np.mean(errs):.2f}x {fine}/{len(errs)}")
+    lines.append("mean error and regions fine: " + " | ".join(summary))
+    return lines

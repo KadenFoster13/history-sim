@@ -424,6 +424,11 @@ class States(System):
         # Written law and great monuments slow the loss; chiefs' authority fades fast.
         loss = cfg.cohesion_loss * (1 - cfg.law_cohesion * k["law"] - cfg.monument_cohesion * k["monuments"])
         loss = loss * np.where(self.chief[:n], cfg.chiefdom_fade, 1.0)
+        # A faith shared by rulers and people binds a realm; subjects of another universal
+        # faith than their rulers' strain it (systems/religion.py).
+        religion = state.tables.get("religion")
+        if religion is not None and len(religion.state_same) >= n:
+            loss = loss * (1 - cfg.faith_cohesion * religion.state_same[:n])
         da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * a)
         # Secular cycles (Turchin): long crowding on the land - people at what it feeds, land
         # short, rents high, elites multiplying - wears a state's cohesion down, and famine
@@ -437,6 +442,8 @@ class States(System):
         if famine is not None and cfg.famine_cohesion > 0:
             starved = np.bincount(own.ravel(), weights=famine.ravel(), minlength=n)[:n]
             da -= cfg.famine_cohesion * starved / np.maximum(self.people, 1e-9) * a
+        if religion is not None and len(religion.state_other) >= n and cfg.faith_unrest > 0:
+            da -= dt * cfg.faith_unrest * religion.state_other[:n] * a
         self.cohesion[:n] = np.clip(a + da, 0.02, 1.0)
         # The drive to expand fades as a dynasty ages; a new ruling house may revive it; a
         # state still digesting recent gains holds back.
@@ -999,6 +1006,7 @@ class States(System):
             came = np.bincount(flat, weights=flight[1].ravel(), minlength=n)[:n]
         else:
             left = came = np.zeros(n)
+        religion = state.tables.get("religion")
         for sid, nbs in neighbours.items():
             if self.people[sid] < cfg.min_war_people:
                 continue
@@ -1017,7 +1025,8 @@ class States(System):
                     their_wars=wars_of.get(other, 0), same_family=families.get(sid) == families.get(other),
                     threat=float(self.power[other] / max(self.power[sid], 1e-9)),
                     refugees=float(max(min(left[other], came[sid]), min(left[sid], came[other]))
-                                   / max(min(self.people[sid], self.people[other]), 1.0))))
+                                   / max(min(self.people[sid], self.people[other]), 1.0)),
+                    faith=religion.relation(sid, other) if religion is not None else 0))
             for action, target in self.ai.decide(sit, cfg.decision_years):
                 pair = (min(sid, target), max(sid, target))
                 if action == "war" and pair not in self.pair_war:

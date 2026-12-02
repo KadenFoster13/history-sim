@@ -33,7 +33,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.widgets import Button, RadioButtons, Slider
 
 from ..analysis.maps import (AGE_COLOURS, AGE_LABELS, BACKGROUNDS, MODE_COLOURS, TOWN_MIN, WAR_RED,
-                             arrival_map, base_map, culture_colours, culture_map, density_map, family_map,
+                             arrival_map, base_map, culture_colours, culture_map, density_map, faith_map, family_map,
                              people_map, state_colours, state_map, technology_map, trade_map)
 from ..core.calendar import label, real_year
 from ..systems.population import FARMING, FORAGING, HERDING
@@ -41,7 +41,7 @@ from .enhance import EnhancedArea
 
 MODES = {"People": people_map, "Density": density_map, "Cultures": culture_map,
          "Language families": family_map, "States": state_map, "Technology": technology_map,
-         "Trade": trade_map, "Background only": None,
+         "Trade": trade_map, "Faiths": faith_map, "Background only": None,
          "Arrival": arrival_map}
 BACKGROUND_LABELS = {"Terrain": "terrain", "Biomes": "biomes", "White": "white"}
 SPEEDS = [1, 5, 10, 25, 50, 100, 250, 500]          # years per frame

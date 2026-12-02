@@ -87,9 +87,20 @@ class SimConfig:
     # (shorter fallow, ploughs, manure, terraces, irrigation), so old farmland feeds many
     # times more people than new. `intensity` (0..1) per cell multiplies what farmland
     # feeds, up to its ceiling.
-    rainfed_ceiling: float = 11.0       # most a rain-fed field can be intensified (x) with the hoe,
-    plough_ceiling: float = 0.3         # ... (x - 1) this much more with the plough,
-    manuring_ceiling: float = 0.3       # ... and with manuring and rotation
+    # The ladder of methods (rain-fed land; x what new farmland feeds, before land quality):
+    # hoe and fallow alone reach `hoe_ceiling`; each method farmers know adds its rung, so
+    # farmland fills to what its methods allow and climbs again as new ones arrive.
+    hoe_ceiling: float = 4.0            # hoe and fallow (long fallow shortened, hand tillage)
+    plough_rung: float = 2.5            # + the ox plough
+    manuring_rung: float = 2.5          # + manuring and rotation
+    iron_rung: float = 2.0              # + iron tools (clearing, deeper tillage: Warring States China)
+    heavy_plough_rung: float = 3.0      # + the heavy mouldboard plough on wet, heavy soils (~600 CE),
+    heavy_plough_light: float = 0.25    #   this share of it on other soils
+    rotation_rung: float = 3.0          # + field rotation with fodder and legumes (~800 CE)
+    water_lift: float = 0.5             # water-lifting wheels water (1 + this) times the land canals reach
+    irrigated_early: float = 0.5        # watered land reaches this share of irrigated_ceiling before iron tools and water-lifting
+    double_crop: float = 1.4            # watered land with double cropping feeds this much more (x)
+    floodplain_floor: float = 11.0      # a farmed floodplain is cropped every year: at least this (x)
     steep_slope: float = 80.0           # m/km at which farmland is worth least (twice as steep with terraces)
     ceiling_quality_ref: float = 0.6    # the ceiling is x (arable / this) ** ceiling_quality_power,
     ceiling_quality_power: float = 2.0  #   so the best land repays intensifying most (was x arable / 0.6),
@@ -97,7 +108,8 @@ class SimConfig:
     ceiling_quality_max: float = 1.5    #   and at most this (was 1.0)
     irrigated_ceiling: float = 30.0     # ... a floodplain, or dry irrigable land under a state (canals)
     # Soil health (0..1, scales the ceiling): worn by hard work, salted by canals on dry land.
-    soil_work_from: float = 0.3         # intensity above which farming wears soil (full at 1)
+    soil_work_from: float = 0.3         # work above which farming wears soil (full at 1), where work =
+    soil_work_ref: float = 12.0         #   (ceiling - 1) x intensity / this: how hard the land is worked
     soil_exhaustion: float = 0.01       # yearly loss on the poorest, hottest, wettest soils at full work
     soil_salting: float = 0.0003        # yearly loss to salt on fully dry canal land at full work
     soil_recovery: float = 0.01         # yearly recovery toward 1 on land farmed lightly or left
@@ -118,7 +130,7 @@ class SimConfig:
     raid_state_shield: float = 0.5      # ... less this share inside a kingdom or empire
     malaria_burden: float = 0.4         # share of people a full malaria environment can't keep (Old World only on Earth)
     paddy_ceiling: float = 1.5          # ... and this much more where the rice-like grain grows well
-    intensify_years: float = 2500.0     # time scale of intensification under full pressure
+    intensify_years: float = 1500.0     # time scale of intensification under full pressure
     intensify_pressure: float = 0.6     # it starts once people reach this share of what the land feeds
     intensify_density: float = 2.0      # ... at full pace with this many people per km2 (faster with more, up to 3x)
     intensify_floor: float = 0.5        # ... and at least this pace (x) where the land is full, however thin
@@ -361,6 +373,32 @@ class SimConfig:
     epidemic_rounds: int = 40           # rounds of spread within the decade it breaks out
     immunity_half_life: float = 40.0    # survivors' immunity halves in this many years (new generations)
     epidemic_event_deaths: float = 1e6  # outbreaks killing this many make the chronicle
+
+    # Religion (phase 5 step 1; systems/religion.py)
+    faith_every: int = 10               # faiths found, spread and convert this often
+    faith_found_rate: float = 2e-4      # universal faiths founded per year per million weighted literate townspeople
+    faith_found_calm: float = 0.5       # weight of a calm state's towns (+ 1 - cohesion: hard times breed prophets)
+    faith_found_trade: float = 1.0      # towns on busy routes up to this much more (ideas meet)
+    faith_found_in_universal: float = 0.3  # ... in towns already following a universal faith
+    faith_zeal_spread: float = 0.4      # zeal = exp(normal(0, this)): how hard a faith's followers spread it
+    faith_spread: float = 0.01          # yearly conversion rate at a faith's frontier (x pressure, receptiveness)
+    cult_spread: float = 0.15           # a temple cult's pull on neighbours, against a universal faith's 1
+    cult_receptive: float = 0.4         # how readily cult followers convert (folk faiths 1)
+    universal_receptive: float = 0.08   # how readily followers of a universal faith convert
+    faith_backing: float = 1.0          # a faith its rulers hold presses (1 + this) times as hard
+    faith_ruler_pull: float = 1.0       # subjects take up their rulers' faith (1 + this) times as readily
+    faith_trade: float = 0.004          # yearly chance a trade route carries a faith to the town at its far end
+    faith_ruler_conversion: float = 0.02  # yearly rate a ruler adopts a faith (x share of people following it + court)
+    faith_court: float = 0.3            # ... its followers at court (the capital) count as this share
+    faith_ruler_switch: float = 0.15    # ... from one universal faith to another, this much less readily
+    faith_schism_years: int = 100       # how often faiths ruling several states may split
+    faith_schism_rate: float = 0.1      # chance per check per extra state the faith rules
+    faith_schism_people: float = 1e6    # a breakaway state needs this many people
+    faith_cohesion: float = 0.15        # organised faith shared by rulers and people: cohesion loss x (1 - this x share)
+    faith_unrest: float = 0.01          # yearly cohesion lost (as a share of it) per share of people of another universal faith
+    holy_war: float = 1.25              # war desire against neighbours of a different organised faith
+    faith_peace: float = 0.85           # ... against neighbours of the same universal faith
+    faith_assimilation: float = 0.5     # a people sharing its neighbours' faith is absorbed (1 + this) times as readily
 
     def copy(self, **changes) -> "SimConfig":
         return replace(self, **changes)

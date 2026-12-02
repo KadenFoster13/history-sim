@@ -137,7 +137,7 @@ class DynamicsTests(unittest.TestCase):
         farming = st.tables["farming"]
         ceiling = farming.ceiling(st)
         self.assertTrue((ceiling >= 1).all())
-        self.assertLessEqual(float(ceiling.max()), cfg.irrigated_ceiling * cfg.paddy_ceiling + 1e-3)
+        self.assertLessEqual(float(ceiling.max()), cfg.irrigated_ceiling * cfg.paddy_ceiling * cfg.double_crop + 1e-3)
         cells = LAND & (farming.arable_eff > 0.3)
         st.cells["subsistence"][:] = np.where(cells, FARMING, st.cells["subsistence"])
         area = farming.area

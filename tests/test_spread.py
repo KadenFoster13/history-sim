@@ -73,7 +73,9 @@ class WildHarvestTests(unittest.TestCase):
 
 class SoilTests(unittest.TestCase):
     def test_hard_work_wears_soil_and_livestock_dung_keeps_it(self):
-        sim = Simulation(WORLD, seed=1, systems=default_systems(), config=DEFAULT)
+        # With no methods known (tech cleared below) the hoe alone works land only lightly,
+        # which barely wears it; count that as full work here (soil_work_ref).
+        sim = Simulation(WORLD, seed=1, systems=default_systems(), config=DEFAULT.copy(soil_work_ref=0.5))
         sim.run(10)
         st = sim.state
         farming = next(s for s in sim.systems if s.name == "farming")
@@ -118,3 +120,28 @@ class DairyTests(unittest.TestCase):
             caps.append(farming.capacity(st, forage, land)[0].copy())
         self.assertTrue((caps[1][open_land] >= caps[0][open_land] - 1e-3).all())
         self.assertGreater(float(caps[1][open_land].sum()), float(caps[0][open_land].sum()))
+
+
+class LadderTests(unittest.TestCase):
+    def test_methods_raise_the_ceiling_without_a_jump(self):
+        from histsim.tech import bit
+        sim = Simulation(WORLD, seed=1, systems=default_systems(), config=DEFAULT)
+        sim.run(10)
+        st = sim.state
+        farming = next(s for s in sim.systems if s.name == "farming")
+        land = ~WORLD.ocean & ~WORLD.lake & (farming.arable_eff > 0.3) & (farming.flood < 0.05)
+        st.cells["tech"][:] = 0
+        hoe = farming.ceiling(st)
+        st.cells["tech"][:] = np.uint64(bit("plough") | bit("manuring") | bit("iron"))
+        more = farming.ceiling(st)
+        self.assertTrue((more[land] > hoe[land]).all())
+        # A method arriving keeps the worked level: what the land feeds doesn't jump.
+        st.cells["tech"][:] = 0
+        st.cells["intensity"][land] = 0.5
+        farming._last_methods = None
+        farming._keep_worked_level(st, st.cells["intensity"])
+        worked = (hoe - 1) * st.cells["intensity"]
+        st.cells["tech"][:] = np.uint64(bit("plough") | bit("manuring") | bit("iron"))
+        farming._keep_worked_level(st, st.cells["intensity"])
+        after = (more - 1) * st.cells["intensity"]
+        self.assertTrue(np.allclose(after[land], worked[land], rtol=1e-4))

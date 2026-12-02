@@ -138,16 +138,38 @@ TECHS = (
     # workshops wove wool by the ton).
     T("wool", "woolly sheep", "breed sheep for wool", "farming", needs=("sheep",), rarity=6, crowd=0.3,
       earth=-4000, effect="flocks worth more (cloth)"),
+    # ---- later farming methods: rungs of the ladder of intensification (farming.ceiling).
+    # Water-lifting wheels (the noria and saqiya, Hellenistic Egypt and Persia ~300 BCE)
+    # water fields above the canals.
+    T("water_lift", "water-lifting wheels", "lift water with wheels", "farming", ("wheel", "canals"),
+      needs=("farming",), finds=("towns", "dry_irrigable_near"), rarity=20, crowd=0.8, earth=-300,
+      effect="more dry land watered"),
+    # The heavy mouldboard plough turns the wet clays of the north (Slavic and Frankish
+    # lands ~600 CE): it needs iron and oxen.
+    T("heavy_plough", "the heavy plough", "plough heavy soils with the mouldboard plough", "farming",
+      ("plough", "iron"), needs=("farming", "cattle"), rarity=20, crowd=0.5, earth=600,
+      effect="heavy, wet soils farmed far harder"),
+    # Field rotation with fodder and legumes (the three-field system ~800 CE; Roman and
+    # Chinese rotations before it).
+    T("rotation", "field rotation", "rotate their fields with fodder and legumes", "farming",
+      ("manuring", "iron"), needs=("farming", "settled"), rarity=20, crowd=0.8, earth=800,
+      effect="rain-fed land worked harder"),
+    # Two harvests a year on watered land: quick-ripening rice (Champa rice in China ~1000 CE),
+    # summer crops in the Islamic world, double-cropped fields in India.
+    T("double_crop", "double cropping", "grow two harvests a year", "farming", ("canals", "water_lift"),
+      needs=("farming",), finds=("towns", "irrigable_near"), rarity=20, crowd=0.8, earth=1000,
+      effect="watered land feeds more"),
 )
 
-# Years a technology takes at the least once somewhere could find it: the methods behind it
-# have to mature (on Earth writing ~3200 BCE, officials ~2500, written law ~1800, coinage
-# ~600 BCE). More people find it sooner, but never faster than this: the chance per year
-# is h / (1 + h x lag) for a hazard h.
-LAG = {"plough": 300, "terraces": 300, "canals": 300, "manuring": 1000, "copper": 300, "bronze": 300,
-       "iron": 2500, "wheel": 300, "riding": 200, "chariot": 400, "sailing": 300, "roads": 700,
-       "counting": 200, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 1000, "walls": 200,
-       "monuments": 300, "siegecraft": 1000, "armies": 800, "dairying": 300, "wool": 500}
+# Years a technology's methods take to mature: nobody finds it until this long after
+# anyone first could (its prerequisites known where its needs are met). Then the more
+# people, the sooner. Set from Earth's gaps: copper ~5000 BCE to smelted iron ~1200;
+# towns to counting and the calendar ~3500 BCE; the first farmers to sails ~3500 BCE.
+LAG = {"plough": 300, "terraces": 4000, "canals": 300, "manuring": 5000, "copper": 300, "bronze": 1500,
+       "iron": 3500, "wheel": 3000, "riding": 200, "chariot": 400, "sailing": 5000, "roads": 700,
+       "counting": 2000, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
+       "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 300, "wool": 500,
+       "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300}
 TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}

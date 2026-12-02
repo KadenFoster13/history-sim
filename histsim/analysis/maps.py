@@ -8,7 +8,7 @@ from ..record.reader import RunReader
 
 # forage (gold), herd (orange), farm (crimson: stands out on green land)
 MODE_COLOURS = {1: (0.95, 0.80, 0.35), 2: (0.85, 0.45, 0.15), 3: (0.78, 0.12, 0.40)}
-MAP_KINDS = ("people", "density", "cultures", "families", "states", "technology", "trade", "arrival")
+MAP_KINDS = ("people", "density", "cultures", "families", "states", "technology", "trade", "faiths", "arrival")
 WAR_RED = np.array([0.85, 0.08, 0.08])
 BACKGROUNDS = ("terrain", "biomes", "white")    # what maps are drawn over
 TOWN_MIN = 2000
@@ -86,6 +86,32 @@ def family_map(world, layers, tables=None, background="terrain", year=None):
     colours = culture_colours(tables, by_family=True)
     here = cult > 0
     img[here] = colours[cult[here]] * 0.85 + img[here] * 0.15
+    return img
+
+
+def faith_map(world, layers, tables=None, background="terrain", year=None):
+    """Faiths: universal faiths in strong colours, temple cults paler, folk faiths left as
+    a faint wash of their culture's colour."""
+    img = base_map(world, background)
+    faith = layers.get("faith")
+    cult = layers.get("culture")
+    if cult is not None and tables and tables.get("cultures"):
+        folk = (cult > 0) & ((faith == 0) if faith is not None else True)
+        img[folk] = culture_colours(tables)[cult[folk]] * 0.2 + img[folk] * 0.8
+    if faith is None or not tables or not tables.get("faiths"):
+        return img
+    faiths = tables["faiths"]
+    colours = np.full((len(faiths), 3), 0.6)
+    universal = np.zeros(len(faiths), bool)
+    for f in faiths:
+        if f is not None:
+            colours[f["id"]] = f["colour"]
+            universal[f["id"]] = f["kind"] == "universal"
+    here = (faith > 0) & (faith < len(faiths))
+    strong = here & universal[np.where(here, faith, 0)]
+    pale = here & ~strong
+    img[strong] = colours[faith[strong]] * 0.85 + img[strong] * 0.15
+    img[pale] = colours[faith[pale]] * 0.5 + img[pale] * 0.5
     return img
 
 
@@ -295,7 +321,7 @@ def plot_maps(run_dir, years=None, kind="people", out=None, world=None, dark=Non
         years = [run.first_year + round(span * f / 5 / 100) * 100 for f in range(6)]
     draw = {"people": people_map, "density": density_map, "cultures": culture_map,
             "families": family_map, "states": state_map, "technology": technology_map,
-            "trade": trade_map, "arrival": arrival_map}[kind]
+            "trade": trade_map, "faiths": faith_map, "arrival": arrival_map}[kind]
     tables = run.tables()
     cols = 2
     rows = (len(years) + 1) // cols

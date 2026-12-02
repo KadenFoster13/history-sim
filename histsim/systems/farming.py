@@ -68,16 +68,26 @@ STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slo
 
 @njit(cache=True)
 def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                  stream, arable_eff, consts):
+                  stream, heavy, arable_eff, consts):
     """The intensification ceiling of one cell (see Farming.ceiling)."""
-    steep_slope, rainfed, plough_c, manure_c, irrigated, paddy_c = (consts[0], consts[1], consts[2], consts[3],
-                                                                    consts[4], consts[5])
-    t = tech[i] if has_tech else np.uint64(0)
+    steep_slope, hoe, plough_c, manure_c, irrigated, paddy_c = (consts[0], consts[1], consts[2], consts[3],
+                                                                consts[4], consts[5])
+    iron_c, heavy_c, heavy_light, rotation_c, lift_c, double_c = (consts[10], consts[11], consts[12], consts[13],
+                                                                  consts[14], consts[15])
     one = np.uint64(1)
-    canals = (t >> np.uint64(bits[0])) & one
-    terraces = (t >> np.uint64(bits[1])) & one
-    plough = (t >> np.uint64(bits[2])) & one
-    manure = (t >> np.uint64(bits[3])) & one
+    if has_tech:
+        t = tech[i]
+        canals = (t >> np.uint64(bits[0])) & one
+        terraces = (t >> np.uint64(bits[1])) & one
+        plough = (t >> np.uint64(bits[2])) & one
+        manure = (t >> np.uint64(bits[3])) & one
+        iron = (t >> np.uint64(bits[4])) & one
+        heavy_p = (t >> np.uint64(bits[5])) & one
+        rotation = (t >> np.uint64(bits[6])) & one
+        lift = (t >> np.uint64(bits[7])) & one
+        double = (t >> np.uint64(bits[8])) & one
+    else:   # no technology system (tests, older runs): every method known
+        canals = terraces = plough = manure = iron = heavy_p = rotation = lift = double = one
     # A flood waters fields where rain is short (the Nile, the Euphrates); where rain is
     # plenty (the Amazon, the Congo) it adds silt but no water worth having, unless the
     # crop is paddy rice, which is water control in any climate. Paddies are works (bunds,
@@ -91,6 +101,8 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
         use = min(suit_wet[i], 1.0)
     water = min(max(flood[i] / 0.4, 0.0), 1.0) * use
     dug = irrigable[i] * dryness[i] * canals
+    if lift:      # water-lifting wheels (noria, saqiya) water land canals can't reach
+        dug = min(dug * (1 + lift_c), 1.0)
     if dug > water:
         water = dug
     # Paddies on level land are watered by streams, ponds and the monsoon rain held in
@@ -106,8 +118,20 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     # or stony soil): (arable / ceiling_quality_ref) ** ceiling_quality_power, within limits.
     good = (max(arable_eff[i], 0.0) / consts[6]) ** consts[7]
     quality = min(max(good, consts[8]), consts[9]) * min(max(1 - steep, 0.3), 1.0)
-    rain = (rainfed - 1) * (1 + plough_c * plough + manure_c * manure)
+    # The ladder of methods: hoe and fallow alone reach `hoe`; each method farmers know
+    # adds its rung (the heavy plough mostly on wet, heavy northern soils).
+    rain = (hoe - 1) + plough_c * plough + manure_c * manure + iron_c * iron \
+        + heavy_c * heavy_p * (heavy_light + (1 - heavy_light) * heavy[i]) + rotation_c * rotation
+    # Watered land climbs its own ladder: canals or a flood with simple tools reach
+    # `irrigated_early` of the irrigated ceiling; iron tools (levelling, bunding, clearing
+    # valley floors) and water-lifting (wheels, chain pumps) the rest. (A farmed
+    # floodplain is cropped every year from the start: see flood_floor.)
+    irrigated = irrigated * (consts[16] + (1 - consts[16]) * 0.5 * (iron + lift))
+    if rain > irrigated - 1:
+        rain = irrigated - 1
     top = (rain + (irrigated - 1 - rain) * water) * quality
+    if double:    # two harvests a year on watered land (quick-ripening rice, summer crops)
+        top = top * (1 + (double_c - 1) * water)
     if paddy:
         # Paddies are level fields: valley floors, plains and deltas (terraced hillsides
         # with terracing); hill rice elsewhere is dry-field rice.
@@ -170,16 +194,16 @@ def _within_kernel(sums, where, half, reach, near):
 
 @njit(cache=True, parallel=True)
 def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                    stream, arable_eff, consts, out):
+                    stream, heavy, arable_eff, consts, out):
     for i in prange(out.shape[0]):
         out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry,
-                               slope, stream, arable_eff, consts)
+                               slope, stream, heavy, arable_eff, consts)
 
 
 @njit(cache=True, parallel=True)
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
-                     stream, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
+                     stream, heavy, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
                      farmer_density, herder_density, flood_yield, mixed_herds, fish_density, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
@@ -189,7 +213,7 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         farm = farmer_density * crops * arable[i] * weather * (1 + flood_yield * flood[i])
         if has_intensity:
             ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c,
-                                 flood_dry, slope, stream, arable_eff, consts)
+                                 flood_dry, slope, stream, heavy, arable_eff, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
         if farm > 0:
             # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean).
@@ -538,7 +562,12 @@ class Farming(System):
         # the start (no fallow): as productive as fully intensified rain-fed fields. As a share
         # of the irrigated ceiling, the least intensity a farmed floodplain has.
         self.flood_floor = (np.clip(self.flood / 0.4, 0, 1) * self.flood_dry
-                            * (cfg.rainfed_ceiling - 1) / (cfg.irrigated_ceiling - 1)).astype(np.float32)
+                            * (cfg.floodplain_floor - 1) / (cfg.irrigated_ceiling - 1)).astype(np.float32)
+        # Heavy soils (0..1): the wet clays of cool, rainy lowlands (northern Europe's
+        # forests), which the scratch plough barely turns and the heavy mouldboard plough
+        # opened up from ~600 CE.
+        self.heavy = (np.clip((world.precip_mm - 450) / 200, 0, 1) * np.clip((16 - world.temperature_c) / 4, 0, 1)
+                      * np.clip(world.temperature_c / 3, 0, 1)).astype(np.float32)
         self.wet_grain = next((i for i, sp in enumerate(SPECIES) if sp.key == "wet_grain"), None)
         state.add_layer("tamed", np.uint32, record="changes")   # bit i set = uses SPECIES[i]
         state.add_layer("intensity", np.float32, record="snapshot")
@@ -753,7 +782,8 @@ class Farming(System):
 
     def ceiling(self, state):
         """The most each cell's farmland can be intensified (x what it feeds unintensified):
-        rain-fed fields up to `rainfed_ceiling`, more with the plough and with manuring;
+        rain-fed fields up to `hoe_ceiling` with hoe and fallow, a rung more with each method
+        farmers know (the plough, manuring, iron tools, the heavy plough, field rotation);
         floodplains, and dry irrigable land where canals are dug, up to `irrigated_ceiling`;
         more for rice-like paddies; less on poor or steep land (terraces halve that).
         (Worked out cell by cell in `_ceiling_cell`, shared with `capacity`.)"""
@@ -768,14 +798,17 @@ class Farming(System):
         tech = np.zeros(1, np.uint64) if tech is None else tech.ravel()
         wet = self.wet_grain if self.wet_grain is not None else -1
         suit_wet = self.suit[wet].ravel() if wet >= 0 else np.zeros(1, np.float32)
-        bits = np.array([INDEX["canals"], INDEX["terraces"], INDEX["plough"], INDEX["manuring"]], np.int64)
-        consts = np.array([cfg.steep_slope, cfg.rainfed_ceiling, cfg.plough_ceiling, cfg.manuring_ceiling,
+        bits = np.array([INDEX[k] for k in ("canals", "terraces", "plough", "manuring", "iron", "heavy_plough",
+                                            "rotation", "water_lift", "double_crop")], np.int64)
+        consts = np.array([cfg.steep_slope, cfg.hoe_ceiling, cfg.plough_rung, cfg.manuring_rung,
                            cfg.irrigated_ceiling, cfg.paddy_ceiling, cfg.ceiling_quality_ref,
-                           cfg.ceiling_quality_power, cfg.ceiling_quality_min, cfg.ceiling_quality_max], np.float64)
+                           cfg.ceiling_quality_power, cfg.ceiling_quality_min, cfg.ceiling_quality_max,
+                           cfg.iron_rung, cfg.heavy_plough_rung, cfg.heavy_plough_light, cfg.rotation_rung,
+                           cfg.water_lift, cfg.double_crop, cfg.irrigated_early], np.float64)
         return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet, self.irrigable.ravel(),
                 self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),
-                self.stream.ravel(), self._quality_arable(state).ravel(), consts)
+                self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(), consts)
 
     def _quality_arable(self, state):
         """Arable share for the ceiling's land quality: rice farmers' marshes count undrained;
@@ -800,7 +833,11 @@ class Farming(System):
         intensity = state.cells["intensity"]
         mode = state.cells["subsistence"]
         farmed = mode == FARMING
-        work = np.where(farmed, np.clip((intensity - cfg.soil_work_from) / (1 - cfg.soil_work_from), 0, 1), 0)
+        # How hard the land is worked, in absolute terms (x what new farmland feeds, against
+        # `soil_work_ref`), not as a share of what the farmers' methods allow: hoe and long
+        # fallow at their limit barely wear the soil.
+        worked = (self.ceiling(state) - 1) * intensity / cfg.soil_work_ref
+        work = np.where(farmed, np.clip((worked - cfg.soil_work_from) / (1 - cfg.soil_work_from), 0, 1), 0)
         keep = np.clip(getattr(self, "_flood_now", self.flood) / 0.4, 0, 1)            # silt each year
         # Mixed farmers dung their fields: farmers who keep cattle, sheep and goats or pigs
         # manured from the start (Neolithic Europe ~5500 BCE, isotopes in charred grain).
@@ -848,6 +885,7 @@ class Farming(System):
             return
         pop = state.cells["population"]
         own = state.cells.get("state")
+        self._keep_worked_level(state, intensity)
         # Farmers intensify once their land is filling up, and the more of them there are per
         # km2 the faster (Boserup: density drives it, and intensive land holds more people,
         # so dense places run ahead while thin shifting-farming land stays as it is); faster
@@ -861,6 +899,30 @@ class Farming(System):
                           cfg.intensify_floor, self._known_methods(state, intensity), cfg.intensity_borrow)
         farmed = (mode == FARMING) & (pop > 0)
         np.maximum(intensity, np.where(farmed, self.flood_floor, 0), out=intensity)
+
+    def _keep_worked_level(self, state, intensity):
+        """Intensity is a share of the ceiling, so a method that raises the ceiling would
+        raise what the land feeds at once. Keep how hard the land is worked instead: where
+        farmers' methods or crops changed since the last step, rescale intensity to the new
+        ceiling (they climb toward it over generations). Soil and flood changes are left to
+        move what the land feeds."""
+        tech = state.cells.get("tech")
+        tamed = state.cells["tamed"]
+        last = getattr(self, "_last_methods", None)
+        self._last_methods = (None if tech is None else tech.copy(), tamed.copy())
+        if last is None or tech is None or last[0] is None:
+            return
+        changed = (tech != last[0]) | (tamed != last[1])
+        if not changed.any():
+            return
+        new = self.ceiling(state)
+        state.cells["tech"], state.cells["tamed"] = last
+        try:
+            old = self.ceiling(state)
+        finally:
+            state.cells["tech"], state.cells["tamed"] = tech, tamed
+        up = changed & (new > old) & (new > 1)
+        intensity[up] *= ((old[up] - 1) / (new[up] - 1)).astype(intensity.dtype)
 
     def _present(self, tamed):
         bits = np.bitwise_or.reduce(tamed.ravel()) if tamed.size else 0
