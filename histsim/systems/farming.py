@@ -199,8 +199,8 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         best, m = forage[i] / a, 1
         if herding > best:
             best, m = herding, 2
-        if farm + mixed_herds * herding > best:
-            best, m = farm + mixed_herds * herding, 3
+        if farm + mixed_herds[i] * herding > best:
+            best, m = farm + mixed_herds[i] * herding, 3
         c = best * area[i]
         cap[i] = c
         mode[i] = m if c > 0 else 0
@@ -597,6 +597,12 @@ class Farming(System):
         n_sp = self.n
         _food_kernel(tamed.ravel(), self.suit.reshape(n_sp, -1), maturity.reshape(n_sp, -1), self.food,
                      self.is_crop, self.farmyard, crop_best.ravel(), crop_sum.ravel(), herd.ravel())
+        # Mixed farmers keep a share of what herders would feed; once they milk their flocks
+        # (grazed on fallow, stubble and upland pasture) a larger one: agro-pastoral villages
+        # held the dry plateaus (Anatolia, Iran) until nomads came.
+        mixed = np.full(land.shape, cfg.mixed_herds, np.float32)
+        if "tech" in state.cells and cfg.dairy_mixed_herds > cfg.mixed_herds:
+            mixed = np.where(self.knows(state, "dairying"), cfg.dairy_mixed_herds, mixed).astype(np.float32)
         # Secondary products: milked herds and flocks feed more, woolly sheep are worth more.
         if "tech" in state.cells and (cfg.dairy_boost > 0 or cfg.wool_boost > 0):
             herd *= (1 + cfg.dairy_boost * self.knows(state, "dairying")
@@ -629,7 +635,7 @@ class Farming(System):
                          getattr(self, "_flood_now", self.flood).ravel(),
                          self.grazing.ravel(), self.fish.ravel(),
                          self.area.ravel(), cfg.farmer_density, cfg.herder_density, cfg.flood_yield,
-                         cfg.mixed_herds, cfg.fish_density, cap.ravel(), mode.ravel())
+                         np.ascontiguousarray(mixed, np.float32).ravel(), cfg.fish_density, cap.ravel(), mode.ravel())
         # Malaria thins people where the parasite and its mosquitoes live (hot, wet low ground).
         cap *= self.health
         return cap, mode
