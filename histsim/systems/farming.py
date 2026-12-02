@@ -597,6 +597,10 @@ class Farming(System):
         n_sp = self.n
         _food_kernel(tamed.ravel(), self.suit.reshape(n_sp, -1), maturity.reshape(n_sp, -1), self.food,
                      self.is_crop, self.farmyard, crop_best.ravel(), crop_sum.ravel(), herd.ravel())
+        # Secondary products: milked herds and flocks feed more, woolly sheep are worth more.
+        if "tech" in state.cells and (cfg.dairy_boost > 0 or cfg.wool_boost > 0):
+            herd *= (1 + cfg.dairy_boost * self.knows(state, "dairying")
+                     + cfg.wool_boost * self.knows(state, "wool")).astype(np.float32)
         # The rest, cell by cell (compiled): a varied package of crops helps; the weather;
         # floodplains renew their soil every year (silt: up to 1 + flood_yield times the
         # harvest); intensity up to each cell's ceiling; herding on open land. Each cell lives

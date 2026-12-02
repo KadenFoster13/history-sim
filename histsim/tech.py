@@ -128,6 +128,16 @@ TECHS = (
       finds=("kingdom",), rarity=20, crowd=1.0, earth=-900, effect="town defence down for attackers"),
     T("armies", "professional armies", "raise professional armies", "building", ("bureaucracy", "iron"),
       needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-700, effect="war bonus, longer wars"),
+    # ---- secondary products (Sherratt): animals kept for milk and wool, not only meat.
+    # Milk residues in pots: Anatolia and the Balkans by ~6500 BCE, much of Europe by ~5000.
+    # A milked herd feeds several times what a herd killed for meat does: it made herding a
+    # whole way of life on the steppe and in dry lands.
+    T("dairying", "dairying", "learn to milk their herds", "farming", needs=("milkers",), rarity=4,
+      crowd=0.3, earth=-6500, effect="herds and flocks feed more"),
+    # Woolly sheep spread ~4000-3000 BCE: cloth to wear and to trade (Mesopotamia's temple
+    # workshops wove wool by the ton).
+    T("wool", "woolly sheep", "breed sheep for wool", "farming", needs=("sheep",), rarity=6, crowd=0.3,
+      earth=-4000, effect="flocks worth more (cloth)"),
 )
 
 # Years a technology takes at the least once somewhere could find it: the methods behind it
@@ -137,14 +147,14 @@ TECHS = (
 LAG = {"plough": 300, "terraces": 300, "canals": 300, "manuring": 1000, "copper": 300, "bronze": 300,
        "iron": 2500, "wheel": 300, "riding": 200, "chariot": 400, "sailing": 300, "roads": 700,
        "counting": 200, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 1000, "walls": 200,
-       "monuments": 300, "siegecraft": 1000, "armies": 800}
+       "monuments": 300, "siegecraft": 1000, "armies": 800, "dairying": 300, "wool": 500}
 TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}
 GROUPS = ("farming", "metals", "transport", "rule", "building")
 NEEDS = ("people", "farming", "settled", "herds", "cattle", "horse", "towns", "state", "kingdom",
          "water", "hills", "copper_near", "tin_near", "iron_near", "precious_near", "irrigable_near",
-         "dry_irrigable_near", "smiths")
+         "dry_irrigable_near", "smiths", "milkers", "sheep")
 assert len(TECHS) <= 64
 for _t in TECHS:
     assert all(p in INDEX and INDEX[p] < INDEX[_t.key] for p in _t.prereqs), _t.key

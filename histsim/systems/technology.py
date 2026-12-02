@@ -96,6 +96,7 @@ class Technology(System):
         keys = [sp.key for sp in SPECIES]
         self.cattle = keys.index("cattle") if "cattle" in keys else None
         self.horse = keys.index("horse") if "horse" in keys else None
+        self.sheep = keys.index("sheep_goat") if "sheep_goat" in keys else None
         self.rice = keys.index("wet_grain") if "wet_grain" in keys else None
 
         state.add_layer("tech", np.uint64, record="changes")
@@ -120,6 +121,7 @@ class Technology(System):
         tamed = state.cells["tamed"].ravel()[idx]
         cattle = (tamed & np.uint32(1 << self.cattle)) != 0 if self.cattle is not None else np.zeros(len(idx), bool)
         horse = (tamed & np.uint32(1 << self.horse)) != 0 if self.horse is not None else np.zeros(len(idx), bool)
+        sheep = (tamed & np.uint32(1 << self.sheep)) != 0 if self.sheep is not None else np.zeros(len(idx), bool)
         size = state.cells.get("settlement")
         if size is not None:
             r = max(0, int(round(cfg.tech_town_km / self.kpp)))
@@ -139,7 +141,7 @@ class Technology(System):
         smiths = (state.cells["tech"].ravel()[idx] & np.uint64(1 << INDEX["copper"])) != 0
         needs = {"people": np.ones(len(idx), bool), "farming": farming, "settled": settled, "smiths": smiths,
                  "herds": cattle | horse, "cattle": cattle, "horse": horse, "towns": towns,
-                 "state": in_state, "kingdom": kingdom}
+                 "state": in_state, "kingdom": kingdom, "milkers": cattle | sheep, "sheep": sheep}
         needs.update({k: v[idx] for k, v in self.static.items()})
         if self.rice is not None:            # paddies are canal works (see tech.py)
             rice = farming & ((tamed & np.uint32(1 << self.rice)) != 0)

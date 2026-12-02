@@ -96,3 +96,25 @@ class SoilTests(unittest.TestCase):
         self.assertLess(results[0], 0.9)                 # worn without dung
         self.assertGreater(results[1], results[0])       # livestock keeps soil
         self.assertTrue((st.cells["soil"] >= DEFAULT.soil_floor - 1e-6).all())
+
+
+class DairyTests(unittest.TestCase):
+    def test_milked_herds_feed_more(self):
+        from histsim.tech import bit
+        sim = Simulation(WORLD, seed=1, systems=default_systems(), config=DEFAULT)
+        sim.run(10)
+        st = sim.state
+        farming = next(s for s in sim.systems if s.name == "farming")
+        cattle = next(k for k, sp in enumerate(SPECIES) if sp.key == "cattle")
+        open_land = (farming.grazing > 0.5) & ~WORLD.ocean & ~WORLD.lake
+        self.assertTrue(open_land.any())
+        st.cells["tamed"][open_land] = 1 << cattle
+        st.cells["maturity"][cattle][open_land] = 1.0       # well-bred herds
+        land = ~WORLD.ocean & ~WORLD.lake
+        forage = st.cells["forager_capacity"]
+        caps = []
+        for known in (0, bit("dairying")):
+            st.cells["tech"][:] = np.uint64(known)
+            caps.append(farming.capacity(st, forage, land)[0].copy())
+        self.assertTrue((caps[1][open_land] >= caps[0][open_land] - 1e-3).all())
+        self.assertGreater(float(caps[1][open_land].sum()), float(caps[0][open_land].sum()))
