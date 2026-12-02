@@ -98,6 +98,9 @@ class Technology(System):
         self.cattle = keys.index("cattle") if "cattle" in keys else None
         self.horse = keys.index("horse") if "horse" in keys else None
         self.sheep = keys.index("sheep_goat") if "sheep_goat" in keys else None
+        self.pulse_bit = (1 << keys.index("legume")) if "legume" in keys else 0
+        self.grain_bits = sum(1 << keys.index(k) for k in ("temperate_grain", "cold_grain", "wet_grain",
+                             "tropical_grain", "slow_grain", "millet") if k in keys)
         self.rice = keys.index("wet_grain") if "wet_grain" in keys else None
 
         state.add_layer("tech", np.uint64, record="changes")
@@ -142,7 +145,8 @@ class Technology(System):
         smiths = (state.cells["tech"].ravel()[idx] & np.uint64(1 << INDEX["copper"])) != 0
         needs = {"people": np.ones(len(idx), bool), "farming": farming, "settled": settled, "smiths": smiths,
                  "herds": cattle | horse, "cattle": cattle, "horse": horse, "towns": towns,
-                 "state": in_state, "kingdom": kingdom, "milkers": cattle | sheep, "sheep": sheep}
+                 "state": in_state, "kingdom": kingdom, "milkers": cattle | sheep, "sheep": sheep,
+                 "pulses": ((tamed & np.uint32(self.pulse_bit)) != 0) & ((tamed & np.uint32(self.grain_bits)) != 0)}
         needs.update({k: v[idx] for k, v in self.static.items()})
         if self.rice is not None:            # paddies are canal works (see tech.py)
             rice = farming & ((tamed & np.uint32(1 << self.rice)) != 0)
@@ -234,6 +238,13 @@ class Technology(System):
         r = max(1, int(round(cfg.tech_contact_km / self.kpp)))
         contact = _box(state.cells["population"], r, np.add).ravel()[idx] / 1e6
         base = pop[idx] / 1e6 * (1 + cfg.tech_town_boost * needs["towns"])
+        # Farming methods come from need: farmers short of land work out how to get more from
+        # it, in villages of any size (Boserup; the Andes', New Guinea's and West Africa's own
+        # methods). Each community near what its land feeds counts alike (x cell area).
+        cap = state.cells.get("capacity")
+        crowded = (pop[idx] / np.maximum(cap.ravel()[idx], 1e-6) > cfg.tech_pressure_from
+                   if cap is not None else np.zeros(len(idx), bool))
+        pressed = crowded * float(self.scale) ** 2
         usable = self._allowed(needs, known, self.find_bits)
         reach = max(1, int(round(cfg.tech_independent_km / self.kpp)))
         for i, t in enumerate(TECHS):
@@ -256,8 +267,14 @@ class Technology(System):
                 where = where[near[idx[where]] == 0]
                 if not len(where):
                     continue
-            weight = base[where] * np.maximum(contact[where], 1e-9) ** t.crowd
-            hazard = float(weight.sum()) / (t.rarity * cfg.tech_years)      # per year
+            if t.group == "farming" and t.key != "pottery":     # pottery: foragers made it too
+                weight = pressed[where]
+                if not weight.any():
+                    continue
+                hazard = float(weight.sum()) * cfg.tech_pressure_rate / t.rarity     # per year
+            else:
+                weight = base[where] * np.maximum(contact[where], 1e-9) ** t.crowd
+                hazard = float(weight.sum()) / (t.rarity * cfg.tech_years)      # per year
             if rng.random() >= 1 - np.exp(-hazard * dt):
                 continue
             pick = int(where[rng.choice(len(where), p=weight / weight.sum())])

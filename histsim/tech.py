@@ -159,24 +159,36 @@ TECHS = (
     T("double_crop", "double cropping", "grow two harvests a year", "farming", ("canals", "water_lift"),
       needs=("farming",), finds=("towns", "irrigable_near"), rarity=20, crowd=0.8, earth=1000,
       effect="watered land feeds more"),
+    # Methods of hoe farmers without ploughs or iron (the Americas above all).
+    # Raised fields and chinampas: wet lowlands drained and heaped into fields between
+    # channels (Olmec and Maya lowlands ~1500 BCE, Lake Titicaca, the Basin of Mexico).
+    T("raised_fields", "raised fields", "build raised fields in the wetlands", "farming",
+      needs=("farming",), finds=("settled", "irrigable_near"), rarity=6, crowd=0.5, earth=-1500,
+      effect="wet lowlands farmed like watered land"),
+    # Grain and pulses grown together, the pulse feeding the soil (the milpa of maize, beans
+    # and squash ~1500 BCE; mixed cropping in Africa and Asia).
+    T("intercropping", "intercropping", "grow grain and pulses together", "farming",
+      needs=("farming", "pulses"), rarity=6, crowd=0.5, earth=-1500,
+      effect="land worked harder without rotation"),
 )
 
 # Years a technology's methods take to mature: nobody finds it until this long after
 # anyone first could (its prerequisites known where its needs are met). Then the more
 # people, the sooner. Set from Earth's gaps: copper ~5000 BCE to smelted iron ~1200;
 # towns to counting and the calendar ~3500 BCE; the first farmers to sails ~3500 BCE.
-LAG = {"plough": 300, "terraces": 4000, "canals": 300, "manuring": 5000, "copper": 300, "bronze": 1500,
+LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copper": 300, "bronze": 1500,
        "iron": 3500, "wheel": 3000, "riding": 200, "chariot": 400, "sailing": 5000, "roads": 700,
        "counting": 2000, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
-       "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 300, "wool": 500,
-       "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300}
+       "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 1000, "wool": 3000,
+       "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300,
+       "raised_fields": 6000, "intercropping": 7000}
 TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}
 GROUPS = ("farming", "metals", "transport", "rule", "building")
 NEEDS = ("people", "farming", "settled", "herds", "cattle", "horse", "towns", "state", "kingdom",
          "water", "hills", "copper_near", "tin_near", "iron_near", "precious_near", "irrigable_near",
-         "dry_irrigable_near", "smiths", "milkers", "sheep")
+         "dry_irrigable_near", "smiths", "milkers", "sheep", "pulses")
 assert len(TECHS) <= 64
 for _t in TECHS:
     assert all(p in INDEX and INDEX[p] < INDEX[_t.key] for p in _t.prereqs), _t.key

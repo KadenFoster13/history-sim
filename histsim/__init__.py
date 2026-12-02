@@ -7,7 +7,7 @@
     sim.run(until=12_000)
     recorder.close()
 """
-__version__ = "0.12.2"
+__version__ = "0.12.4"
 
 import os as _os
 

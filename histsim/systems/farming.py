@@ -86,8 +86,10 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
         rotation = (t >> np.uint64(bits[6])) & one
         lift = (t >> np.uint64(bits[7])) & one
         double = (t >> np.uint64(bits[8])) & one
+        raised = (t >> np.uint64(bits[9])) & one
+        intercrop = (t >> np.uint64(bits[10])) & one
     else:   # no technology system (tests, older runs): every method known
-        canals = terraces = plough = manure = iron = heavy_p = rotation = lift = double = one
+        canals = terraces = plough = manure = iron = heavy_p = rotation = lift = double = raised = intercrop = one
     # A flood waters fields where rain is short (the Nile, the Euphrates); where rain is
     # plenty (the Amazon, the Congo) it adds silt but no water worth having, unless the
     # crop is paddy rice, which is water control in any climate. Paddies are works (bunds,
@@ -105,6 +107,13 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
         dug = min(dug * (1 + lift_c), 1.0)
     if dug > water:
         water = dug
+    # Raised fields and chinampas: wet river and lake land in rainy country, drained and
+    # heaped into fields between channels by hand (the Maya lowlands, the Basin of Mexico,
+    # Lake Titicaca): farmed like watered land.
+    if raised:
+        wet = irrigable[i] * (1 - dryness[i]) * consts[18]
+        if wet > water:
+            water = wet
     # Paddies on level land are watered by streams, ponds and the monsoon rain held in
     # their bunds (Japan, Korea, the Yangtze hills, Bengal): up to stream[i] of the way to
     # the irrigated ceiling, on the level share of the cell.
@@ -120,8 +129,14 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     quality = min(max(good, consts[8]), consts[9]) * min(max(1 - steep, 0.3), 1.0)
     # The ladder of methods: hoe and fallow alone reach `hoe`; each method farmers know
     # adds its rung (the heavy plough mostly on wet, heavy northern soils).
-    rain = (hoe - 1) + plough_c * plough + manure_c * manure + iron_c * iron \
-        + heavy_c * heavy_p * (heavy_light + (1 - heavy_light) * heavy[i]) + rotation_c * rotation
+    # Rungs are what farmers achieve, by whichever method their land and history allow:
+    # tillage by the ox plough on open land or by terraces on hills (the Andes, Ethiopia,
+    # south China); cropping by rotation or by growing grain and pulses together (the milpa).
+    hilly = min(max(slope[i] / consts[17], 0.0), 1.0)
+    till = max(float(plough), float(terraces) * hilly)
+    cropping = max(float(rotation), float(intercrop) * consts[19])
+    rain = (hoe - 1) + plough_c * till + manure_c * manure + iron_c * iron \
+        + heavy_c * heavy_p * (heavy_light + (1 - heavy_light) * heavy[i]) + rotation_c * cropping
     # Watered land climbs its own ladder: canals or a flood with simple tools reach
     # `irrigated_early` of the irrigated ceiling; iron tools (levelling, bunding, clearing
     # valley floors) and water-lifting (wheels, chain pumps) the rest. (A farmed
@@ -800,12 +815,14 @@ class Farming(System):
         wet = self.wet_grain if self.wet_grain is not None else -1
         suit_wet = self.suit[wet].ravel() if wet >= 0 else np.zeros(1, np.float32)
         bits = np.array([INDEX[k] for k in ("canals", "terraces", "plough", "manuring", "iron", "heavy_plough",
-                                            "rotation", "water_lift", "double_crop")], np.int64)
+                                            "rotation", "water_lift", "double_crop", "raised_fields",
+                                            "intercropping")], np.int64)
         consts = np.array([cfg.steep_slope, cfg.hoe_ceiling, cfg.plough_rung, cfg.manuring_rung,
                            cfg.irrigated_ceiling, cfg.paddy_ceiling, cfg.ceiling_quality_ref,
                            cfg.ceiling_quality_power, cfg.ceiling_quality_min, cfg.ceiling_quality_max,
                            cfg.iron_rung, cfg.heavy_plough_rung, cfg.heavy_plough_light, cfg.rotation_rung,
-                           cfg.water_lift, cfg.double_crop, cfg.irrigated_early], np.float64)
+                           cfg.water_lift, cfg.double_crop, cfg.irrigated_early, cfg.terrace_slope,
+                           cfg.raised_fields, cfg.intercropping], np.float64)
         return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet, self.irrigable.ravel(),
                 self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),

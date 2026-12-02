@@ -99,6 +99,9 @@ class SimConfig:
     heavy_plough_light: float = 0.25    #   this share of it on other soils
     rotation_rung: float = 3.0          # + field rotation with fodder and legumes (~800 CE)
     water_lift: float = 0.5             # water-lifting wheels water (1 + this) times the land canals reach
+    terrace_slope: float = 30.0         # terraces stand in for the plough on land this steep (m/km) and steeper
+    raised_fields: float = 0.6          # raised fields water this share of wet river and lake land in rainy country
+    intercropping: float = 0.6          # grain and pulses grown together: this share of rotation's rung
     irrigated_early: float = 0.5        # watered land reaches this share of irrigated_ceiling before iron tools and water-lifting
     double_crop: float = 1.4            # watered land with double cropping feeds this much more (x)
     floodplain_floor: float = 11.0      # a farmed floodplain is cropped every year: at least this (x)
@@ -338,6 +341,8 @@ class SimConfig:
     tech_years: float = 1000.0          # a rarity-1 technology is found in about this many years by a
                                         # million people (with a million more within reach)
     tech_contact_km: float = 300.0      # people within this distance count as in contact
+    tech_pressure_from: float = 0.8     # farming methods are found by farmers above this share of what their land feeds,
+    tech_pressure_rate: float = 0.0005  #   each such community (800-px cell) this yearly chance / rarity
     tech_town_boost: float = 3.0        # people near towns find things this much more readily (+)
     tech_independent_km: float = 1500.0 # a find this far from anyone who knows it is a new invention
     tech_spread_km_year: float = 2.0    # how fast knowledge spreads overland
