@@ -49,7 +49,12 @@ def _by_biome(biome, table, default):
 
 # Wild staples settled foragers harvested and stored: grains and pulses (not teosinte, a
 # poor wild food, nor roots and fruit, which don't keep).
-WILD_STAPLES = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "legume")
+# Storable wild staples and how rich their wild stands are (0..1): wild wheat and barley
+# grew in dense stands of big seeds (a family could gather a year's grain in a few weeks:
+# the Natufians settled on it before farming); wild rice shatters in the marsh, wild
+# millets and sorghum have tiny seeds or sparse stands; wild pulses are scattered.
+WILD_STAPLES = {"temperate_grain": 1.0, "cold_grain": 0.7, "wet_grain": 0.6, "tropical_grain": 0.6,
+                "millet": 0.5, "legume": 0.4}
 
 
 def wild_harvest(world):
@@ -62,7 +67,7 @@ def wild_harvest(world):
         return out
     for i, sp in enumerate(SPECIES):
         if sp.key in WILD_STAPLES:
-            np.maximum(out, np.where(native[i], suit[i], 0).astype(np.float32), out=out)
+            np.maximum(out, np.where(native[i], suit[i] * WILD_STAPLES[sp.key], 0).astype(np.float32), out=out)
     return out
 
 

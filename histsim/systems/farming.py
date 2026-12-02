@@ -62,7 +62,7 @@ TSETSE_SENSITIVE = {"cattle", "horse", "camel"}
 INDEPENDENT_KM = 1000      # a domestication this far from any farming counts as a new origin
 # Crops that keep and can be counted and taxed: the grains, pulses and highland tubers (freeze-
 # dried, as chuno in the Andes). Not tropical roots and tree crops (see Farming.storable_share).
-STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow_grain", "legume",
+STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow_grain", "millet", "legume",
             "highland_tuber"}
 
 
@@ -152,7 +152,7 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
 # trees were tamed early but alone fed few; they went where farmers already were (beans and
 # squash reached eastern North America with maize, ~1000 years after maize; Mesoamerican
 # farming was a sideline to foraging until maize grew fat cobs, ~2000 BCE).
-STAPLES = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow_grain",
+STAPLES = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow_grain", "millet",
            "highland_tuber", "tropical_tuber")
 
 KEEPERS = {"cattle": "farmers", "sheep_goat": "farmers", "pig": "farmers", "fowl": "farmers",
@@ -420,6 +420,7 @@ class Farming(System):
         self.every = cfg.step_years
         self.scale = cell_scale(world, cfg)
         self.n = len(SPECIES)
+        self._tame_ready = {}       # species index -> first year anyone could tame it
         self.is_crop = np.array([s.kind == "crop" for s in SPECIES])
         self.farmyard = np.array([s.key in FARMYARD for s in SPECIES])
         self._short_day = np.array([s.key in SHORT_DAY for s in SPECIES])
@@ -975,6 +976,13 @@ class Farming(System):
                 cells = lived[self.can_tame[i].ravel()[lived]]
                 cells = cells[(tamed_flat[cells] & np.uint32(1 << i)) == 0]
                 if not len(cells):
+                    continue
+                # The harder a species is to tame, the longer people harvest and tend it wild
+                # before any of it becomes a crop or a herd: nobody tames it until
+                # taming_lag x (difficulty - 1) years after anyone first could (wild sorghum
+                # was harvested from ~7000 BCE, tamed sorghum appears ~2500 BCE).
+                ready = self._tame_ready.setdefault(i, state.year)
+                if state.year - ready < cfg.taming_lag * max(sp.difficulty - 1, 0.0):
                     continue
                 # Needs real crowding (pressure to find more food), and a species worth
                 # the effort: food plants and animals before fibre.

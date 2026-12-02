@@ -61,6 +61,7 @@ class SimConfig:
     # adjusting for how hard the species is to tame and how crowded the cell is.
     domestication_rate: float = 5e-7
     farmer_domestication_bonus: float = 4.0   # people who already farm tame new species more readily
+    taming_lag: float = 3000.0          # nobody tames a species until this x (difficulty - 1) years after anyone could
     wild_harvest_taming: float = 3.0    # crops tamed (1 + this x wild harvest) as readily by settled wild-staple foragers
     animal_keeper_share: float = 0.02   # odds left for an animal among people who don't keep it (farming.KEEPERS)
     domestication_range_exponent: float = 0.25   # a species' total odds grow as (wild area) ** this
