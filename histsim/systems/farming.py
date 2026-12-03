@@ -1123,9 +1123,22 @@ class Farming(System):
                     # bred again (maize took millennia to suit the Mississippi valley).
                     home_row = float(np.median(np.nonzero(here)[0]))
                     rows = take // tamed.shape[1]
-                    mat = mat * np.clip(1 - cfg.latitude_adaptation * np.abs(rows - home_row) * self.dpp, 0, 1)
+                    mat = mat * self._latitude_fit(cfg, home_row, rows)
                 maturity[i].ravel()[take] = mat
                 self._first_landmass_events(state, i, take)
+
+    def _latitude_fit(self, cfg, from_rows, to_rows):
+        """Share of a crop's breeding kept when moved from rows `from_rows` to `to_rows`:
+        poleward it must be bred again for longer days and shorter seasons (maize took
+        millennia to suit the Mississippi), losing `latitude_adaptation` a degree; toward the
+        equator day length matters less (wheat and barley went to India as winter crops),
+        but heat, pests and new varieties still cost `equatorward_adaptation` of that."""
+        h = self.arable.shape[0]
+        lat_from = np.abs(90.0 - (np.asarray(from_rows, np.float64) + 0.5) * 180.0 / h)
+        lat_to = np.abs(90.0 - (np.asarray(to_rows, np.float64) + 0.5) * 180.0 / h)
+        d = lat_to - lat_from
+        cost = np.where(d > 0, d, -d * cfg.equatorward_adaptation)
+        return np.clip(1 - cfg.latitude_adaptation * cost, 0, 1)
 
     def _within(self, src, where, radius):
         """Cells of `where` within `radius` rows' distance (in km, so wider in columns toward
@@ -1181,7 +1194,7 @@ class Farming(System):
                 # lengths (it spread east-west far more easily: Diamond's continental axes).
                 fit = 1.0
                 if self.is_crop[i]:
-                    fit = np.clip(1 - cfg.latitude_adaptation * np.abs(t // w - nb // w) * self.dpp, 0, 1)
+                    fit = self._latitude_fit(cfg, nb // w, t // w)
                 best = np.maximum(best, np.where(held[nb], mat[nb] * fit, 0))
             welcome = self._welcome_at(cfg, i, t, best, forage, farms_anything)
             chance = 1 - np.exp(-cfg.spread_rate * pace * dt * (near_t / 4) * (0.5 + self.suit[i].ravel()[t])
@@ -1247,7 +1260,7 @@ class Farming(System):
                 continue
             mat = maturity[r, c] * 0.95
             if self.is_crop[i]:
-                mat *= max(1 - cfg.latitude_adaptation * abs(tr - r) * self.dpp, 0.0)
+                mat *= float(self._latitude_fit(cfg, r, tr))
             if farms_anything[tr, tc]:
                 welcome = 1.0
             else:

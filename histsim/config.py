@@ -51,8 +51,10 @@ class SimConfig:
     summer_dry_full: float = 0.75       #   of the year (worldgen winter_rain) to fully at this: open to raiders like scrub
     summer_dry_rice: float = 0.8        # rice loses this share of its suitability where summers are dry (winter rain)
     farmer_growth: float = 0.004        # yearly growth rate where there's room
-    crop_maturity_years: float = 2500.0 # years for a newly tamed crop to reach full yield (x difficulty)
-    latitude_adaptation: float = 0.08   # a crop moved north or south loses this share of its yield per degree
+    crop_maturity_years: float = 1800.0 # years for a newly tamed crop to reach full yield (x difficulty; 2500 before
+                                        # 0.12.6: the taming lag now holds the long cultivation before taming)
+    latitude_adaptation: float = 0.08   # a crop moved poleward loses this share of its yield per degree,
+    equatorward_adaptation: float = 0.25  # ... and toward the equator this share of that (heat, pests, not day length)
     short_day_latitude: float = 23.0    # short-day tropical grains (maize, sorghum) breed at full speed to here,
     short_day_span: float = 12.0        #   slower further from the equator, down over this many degrees
     short_day_floor: float = 0.15       #   to this share of the speed
