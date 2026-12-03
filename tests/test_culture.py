@@ -141,3 +141,34 @@ class RecordingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TraitTests(unittest.TestCase):
+    def test_traits_drift_toward_how_people_live(self):
+        import worldgen as _wg
+        from histsim import Simulation as _Sim, default_systems as _ds
+        from histsim.config import DEFAULT as _D
+        from histsim.systems.culture import TRAITS
+        world = _wg.generate_world(_wg.WorldConfig(seed=22, width=400))
+        sim = _Sim(world, seed=1, systems=_ds(), config=_D)
+        sim.run(7000)
+        st = sim.state
+        cultures = st.tables["naming"]
+        n = len(st.tables["cultures"])
+        t = cultures.traits[:n]
+        self.assertTrue(((t >= 0) & (t <= 1)).all())
+        self.assertGreater(float(t[1:].std()), 0.02)                 # peoples differ
+        rec = next(r for r in st.tables["cultures"][1:] if r)
+        self.assertEqual(set(rec["traits"]), set(TRAITS))
+        # Herders end up more martial than foragers.
+        from histsim.systems.population import FORAGING, HERDING
+        cult, mode, pop = st.cells["culture"], st.cells["subsistence"], st.cells["population"]
+        people = np.bincount(cult.ravel(), weights=pop.ravel(), minlength=n)
+        herd = np.bincount(cult.ravel(), weights=(pop * (mode == HERDING)).ravel(), minlength=n) / np.maximum(people, 1)
+        forage = np.bincount(cult.ravel(), weights=(pop * (mode == FORAGING)).ravel(), minlength=n) / np.maximum(people, 1)
+        herders, foragers = herd > 0.8, forage > 0.8
+        if herders.any() and foragers.any():
+            self.assertGreater(float(t[herders, 0].mean()), float(t[foragers, 0].mean()))
+        # A trait reads per cell.
+        cells = cultures.trait_cells(st, "martial")
+        self.assertEqual(cells.shape, cult.shape)

@@ -412,6 +412,26 @@ class SimConfig:
     general_rate: float = 0.01          # yearly chance a great general rises on a side at war (x martial)
     general_boost: float = 0.4          # ... lifting its armies by up to this until the war ends
 
+    # Culture traits (phase 5 step 3; systems/culture.py). A trait (0..1) acts as
+    # 1 + strength x (trait - 0.5) x 2.
+    trait_start_spread: float = 0.06    # cultures at year 0: 0.5 +- this
+    trait_split_noise: float = 0.03     # a daughter culture: its parent's +- this
+    trait_years: float = 500.0          # traits close ~63% of the gap to what their people's life rewards in this long
+    trait_gain: float = 1.0             # a trait's target: 0.5 + this x (its people's way of life - peoples' on the whole)
+    trait_noise: float = 0.02           # and wander this much each 50 years
+    trait_martial_war: float = 0.3      # martial: war desire
+    trait_martial_army: float = 0.15    # ... armies
+    trait_central_cohesion: float = 0.2 # centralised: cohesion loss (less)
+    trait_central_reach: float = 0.1    # ... rule's reach
+    trait_mercantile: float = 0.3       # mercantile: trade through its towns
+    trait_seafaring: float = 0.25       # seafaring: sea links cheaper (low: overland routes cheaper)
+    trait_pious_hold: float = 0.4       # pious: holds its faith against others
+    trait_open_faith: float = 0.3       # open: takes up new faiths
+    trait_open_tech: float = 0.3        # ... and neighbours' technology
+    trait_ruler_lean: float = 0.3       # rulers lean toward their people: ambition (martial), administration (centralised)
+    trait_event_people: float = 1e6     # a people this big turning warlike, mercantile or seafaring makes the chronicle
+    trait_event_value: float = 0.75     # ... at this value
+
     # Religion (phase 5 step 1; systems/religion.py)
     faith_every: int = 10               # faiths found, spread and convert this often
     faith_found_rate: float = 2e-4      # universal faiths founded per year per million weighted literate townspeople

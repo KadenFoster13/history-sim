@@ -20,6 +20,11 @@ Every `culture_check_years`:
                 becomes its own culture after a while. The new culture's language is a
                 daughter of the old one: regular sound changes and some new words.
   extinction    cultures left with no people end
+  traits        each culture's six traits (0..1, 0.5 ordinary) drift toward what its people's
+                life rewards, slowly, so a trait outlasts what made it (Rome stays martial
+                after its frontier wars are won): see TRAITS and `_drift_traits`. Daughter
+                cultures start from their parent's. Other systems read them through
+                `trait_of` / `trait_cells` (states, rulers, trade, technology, religion).
 """
 import colorsys
 
@@ -40,6 +45,10 @@ from .geo import (DIRECTIONS4, cell_scale, cells_for, rounds_for, ShelfSource, c
 from .population import FARMING, FORAGING, HERDING, TRAVEL, _by_biome
 
 MAX_CULTURES = 65_000          # the culture layer is uint16
+# martial: war and armies; mercantile: trade through its towns; seafaring: sea links cheap
+# (low: overland routes cheap instead); centralised: cohesion and reach; pious: holds its
+# faith; open: takes up neighbours' technology and faiths.
+TRAITS = ("martial", "mercantile", "seafaring", "centralised", "pious", "open")
 
 
 class Cultures(System):
@@ -76,6 +85,8 @@ class Cultures(System):
         state.saved_tables.update({"cultures", "languages"})
         state.tables["naming"] = self           # other systems name things through the cultures
         self.langs = []                         # Language objects, by language id
+        self.traits = np.full((64, len(TRAITS)), 0.5)   # by culture id
+        self._trait_noted = set()               # (culture, trait) already in the chronicle
         self.used_names = set()
         self._prev_mode = state.cells["subsistence"].copy()
         self._initial_cultures(state)
@@ -184,11 +195,20 @@ class Cultures(System):
             colour = colorsys.hsv_to_rgb(hue % 1, self.rng.uniform(0.45, 0.85), self.rng.uniform(0.62, 0.95))
         r, c = divmod(int(seed_cell), self.area.shape[1])
         cid = len(cultures)
+        if cid >= len(self.traits):
+            self.traits = np.concatenate([self.traits, np.full((cid + 256 - len(self.traits), len(TRAITS)), 0.5)])
+        cfg = state.config
+        if parent is not None and parent < len(self.traits):
+            t = self.traits[parent] + self.rng.normal(0, cfg.trait_split_noise, len(TRAITS))
+        else:
+            t = 0.5 + self.rng.normal(0, cfg.trait_start_spread, len(TRAITS))
+        self.traits[cid] = np.clip(t, 0.02, 0.98)
         cultures.append({
             "id": cid, "name": name, "language": lang.id, "family": lang.family,
             "parent": parent, "founded": state.year if year is None else year, "ended": None,
             "colour": [round(float(v), 3) for v in colour], "origin": [r, c],
             "peak_population": 0.0,
+            "traits": {k: round(float(v), 2) for k, v in zip(TRAITS, self.traits[cid])},
         })
         return cid
 
@@ -253,8 +273,11 @@ class Cultures(System):
             cult[flip] = best_c[flip]
 
         if (state.year - getattr(self, "_last_check", -10 ** 9)) >= cfg.culture_check_years:
+            years = state.year - getattr(self, "_last_check", state.year)
             self._last_check = state.year
             self._splits(state)
+            if years > 0:
+                self._drift_traits(state, years)
         self._stats(state)
 
     def _strength(self, state):
@@ -382,6 +405,98 @@ class Cultures(System):
             state.event("culture", f"The {records[new]['name']} {why} the {parent['name']}; "
                                    f"their speech is now a language of its own.", culture=new, parent=cid,
                         lat=lat, lon=lon)
+
+    # ---------------------------------------------------------------- traits
+    def trait_of(self, name, cultures):
+        """A trait (0..1) of culture ids `cultures` (0.5 for nobody or unknown)."""
+        cultures = np.asarray(cultures)
+        col = TRAITS.index(name)
+        ok = (cultures > 0) & (cultures < len(self.traits))
+        return np.where(ok, self.traits[np.where(ok, cultures, 0), col], 0.5)
+
+    def trait_cells(self, state, name):
+        """A trait per map cell, by the culture living there."""
+        return self.trait_of(name, state.cells["culture"])
+
+    def _drift_traits(self, state, years):
+        """Each culture's traits move toward what its people's life rewards (see TRAITS)."""
+        cfg = state.config
+        cult = state.cells["culture"].ravel()
+        pop = state.cells["population"].ravel().astype(np.float64)
+        n = len(state.tables["cultures"])
+        people = np.bincount(cult, weights=pop, minlength=n)
+        live = people > 0
+        def share(mask):
+            return np.bincount(cult, weights=pop * mask.ravel(), minlength=n) / np.maximum(people, 1e-9)
+        mode = state.cells["subsistence"]
+        herding = share(mode == HERDING)
+        polity = state.tables.get("polity")
+        own = state.cells.get("state")
+        at_war = np.zeros(mode.shape, bool)
+        big = np.zeros(mode.shape, bool)
+        if polity is not None and own is not None:
+            fighting = {s for w in polity.wars.values() for s in w["attackers"] + w["defenders"]}
+            if fighting:
+                at_war = np.isin(own, np.array(sorted(fighting)))
+            kinds = np.array([r is not None and r["kind"] in ("kingdom", "empire") for r in polity.records], bool)
+            big = kinds[np.minimum(own, len(kinds) - 1)] & (own > 0)
+        war = share(at_war)
+        trade = state.cells.get("trade")
+        if trade is not None and (trade > 0).any():
+            busy = share(trade > np.median(trade[trade > 0]))
+            routes = trade > 0
+        else:
+            busy = np.zeros(n)
+            routes = np.zeros(mode.shape, bool)
+        world = state.world
+        coast = ~world.ocean & (shift(world.ocean, 1, 0) | shift(world.ocean, -1, 0)
+                                | shift(world.ocean, 0, 1) | shift(world.ocean, 0, -1))
+        tech = state.cells.get("tech")
+        if tech is not None:
+            from ..tech import bit
+            sail = (tech & np.uint64(bit("sailing"))) != 0
+        else:
+            sail = np.zeros(mode.shape, bool)
+        sea = share(coast & sail)
+        kingdoms = share(big)
+        faith = state.cells.get("faith")
+        organised = share(faith > 0) if faith is not None else np.zeros(n)
+        cg = state.cells["culture"]
+        border = np.zeros(cg.shape, bool)
+        for dy, dx in DIRECTIONS4:
+            nb = shift(cg, dy, dx)
+            border |= (nb != cg) & (nb > 0) & (cg > 0)
+        contact = share(border | routes)
+        signal = np.stack([
+            0.5 * herding + 0.6 * war,                  # martial
+            0.6 * busy,                                 # mercantile
+            0.6 * sea,                                  # seafaring (low: a people of the land)
+            0.6 * kingdoms,                             # centralised
+            0.5 * organised,                            # pious
+            0.6 * contact,                              # open
+        ], axis=1)
+        # Relative to peoples generally at the time: a people is martial if it lives more
+        # by herding and war than peoples do on the whole (so 0.5 stays ordinary).
+        typical = (signal[live] * people[live, None]).sum(axis=0) / max(float(people[live].sum()), 1e-9)
+        target = np.clip(0.5 + cfg.trait_gain * (signal - typical), 0, 1)
+        k = 1 - np.exp(-years / cfg.trait_years)
+        t = self.traits[:n]
+        noise = self.rng.normal(0, cfg.trait_noise * np.sqrt(years / 50), t.shape)
+        t[live] = np.clip(t[live] + (target[live] - t[live]) * k + noise[live], 0.02, 0.98)
+        records = state.tables["cultures"]
+        for c in np.flatnonzero(live):
+            rec = records[c]
+            if rec is None:
+                continue
+            rec["traits"] = {name: round(float(v), 2) for name, v in zip(TRAITS, t[c])}
+            if people[c] < cfg.trait_event_people:
+                continue
+            for j, name in enumerate(("martial", "mercantile", "seafaring")):
+                if t[c, j] >= cfg.trait_event_value and (c, name) not in self._trait_noted:
+                    self._trait_noted.add((c, name))
+                    word = {"martial": "a warlike people", "mercantile": "a people of merchants",
+                            "seafaring": "a seafaring people"}[name]
+                    state.event("culture", f"The {rec['name']} have become {word}.", culture=int(c), trait=name)
 
     # ----------------------------------------------------------------- stats
     def _stats(self, state):

@@ -8,7 +8,7 @@ from ..record.reader import RunReader
 
 # forage (gold), herd (orange), farm (crimson: stands out on green land)
 MODE_COLOURS = {1: (0.95, 0.80, 0.35), 2: (0.85, 0.45, 0.15), 3: (0.78, 0.12, 0.40)}
-MAP_KINDS = ("people", "density", "cultures", "families", "states", "technology", "trade", "faiths", "arrival")
+MAP_KINDS = ("people", "density", "cultures", "families", "states", "technology", "trade", "faiths", "traits", "arrival")
 WAR_RED = np.array([0.85, 0.08, 0.08])
 BACKGROUNDS = ("terrain", "biomes", "white")    # what maps are drawn over
 TOWN_MIN = 2000
@@ -86,6 +86,39 @@ def family_map(world, layers, tables=None, background="terrain", year=None):
     colours = culture_colours(tables, by_family=True)
     here = cult > 0
     img[here] = colours[cult[here]] * 0.85 + img[here] * 0.15
+    return img
+
+
+TRAIT_COLOURS = {"martial": (0.80, 0.15, 0.12), "mercantile": (0.92, 0.70, 0.10), "seafaring": (0.10, 0.45, 0.85),
+                 "centralised": (0.50, 0.20, 0.65), "pious": (0.95, 0.95, 0.95), "open": (0.20, 0.70, 0.35)}
+LAND_COLOUR = (0.55, 0.40, 0.25)        # seafaring well below ordinary: a people of the land
+
+
+def trait_map(world, layers, tables=None, background="terrain", year=None):
+    """Each people coloured by its strongest trait (strong where it stands out, faint where
+    nothing does); low seafaring (a people of the land) in brown. Traits as saved with the
+    run (their latest values)."""
+    img = base_map(world, background)
+    cult = layers.get("culture")
+    if cult is None or not tables or not tables.get("cultures"):
+        return img
+    cultures = tables["cultures"]
+    colours = np.zeros((len(cultures), 3))
+    strength = np.zeros(len(cultures))
+    for c in cultures:
+        if not c or not c.get("traits"):
+            continue
+        t = c["traits"]
+        best = max(t, key=lambda k: t[k] - 0.5)
+        dev = t[best] - 0.5
+        if 0.5 - t.get("seafaring", 0.5) > dev:
+            colours[c["id"]], dev = LAND_COLOUR, 0.5 - t["seafaring"]
+        else:
+            colours[c["id"]] = TRAIT_COLOURS[best]
+        strength[c["id"]] = np.clip(dev / 0.3, 0, 1)
+    here = cult > 0
+    w = (0.15 + 0.7 * strength[cult[here]])[:, None]
+    img[here] = colours[cult[here]] * w + img[here] * (1 - w)
     return img
 
 
@@ -321,7 +354,7 @@ def plot_maps(run_dir, years=None, kind="people", out=None, world=None, dark=Non
         years = [run.first_year + round(span * f / 5 / 100) * 100 for f in range(6)]
     draw = {"people": people_map, "density": density_map, "cultures": culture_map,
             "families": family_map, "states": state_map, "technology": technology_map,
-            "trade": trade_map, "faiths": faith_map, "arrival": arrival_map}[kind]
+            "trade": trade_map, "faiths": faith_map, "traits": trait_map, "arrival": arrival_map}[kind]
     tables = run.tables()
     cols = 2
     rows = (len(years) + 1) // cols

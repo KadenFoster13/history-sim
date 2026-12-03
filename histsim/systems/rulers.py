@@ -90,6 +90,17 @@ class Rulers(System):
             v = cfg.heir_likeness * parent + (1 - cfg.heir_likeness) * v
         return np.clip(v, 0.02, 0.98)
 
+    def _lean(self, state, polity, sid):
+        """A ruler leans toward their people's traits: martial peoples breed ambitious rulers,
+        centralised ones able administrators."""
+        naming = state.tables.get("naming")
+        if naming is None or not hasattr(naming, "trait_of"):
+            return
+        c = [polity.records[sid]["culture"] or 0]
+        shift = self.cfg.trait_ruler_lean
+        self.values[sid, 3] = np.clip(self.values[sid, 3] + shift * (naming.trait_of("martial", c)[0] - 0.5), 0.02, 0.98)
+        self.values[sid, 0] = np.clip(self.values[sid, 0] + shift * (naming.trait_of("centralised", c)[0] - 0.5), 0.02, 0.98)
+
     def _grow(self, n):
         old = len(self.values)
         if n <= old:
@@ -155,6 +166,7 @@ class Rulers(System):
         self.house[sid] = house
         self.house_since[sid] = state.year
         self.values[sid] = self._draw()
+        self._lean(state, polity, sid)
         self.age[sid] = self.rng.uniform(*cfg.usurper_age)
         self.since[sid] = state.year
         self.ruler[sid] = 0
@@ -168,6 +180,7 @@ class Rulers(System):
     def _heir(self, state, polity, sid):
         cfg = self.cfg
         self.values[sid] = self._draw(parent=self.values[sid])
+        self._lean(state, polity, sid)
         self.age[sid] = self.rng.uniform(*cfg.heir_age)
         self.since[sid] = state.year
         self.ruler[sid] = 0

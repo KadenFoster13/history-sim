@@ -277,6 +277,10 @@ class States(System):
                                       cfg.iron_war * knows["iron"]]) \
             + cfg.chariot_war * knows["chariot"] + cfg.armies_war * knows["armies"]
         self.military = military_sum * arms
+        naming = state.tables.get("naming")
+        if naming is not None and hasattr(naming, "trait_of"):   # a martial people's armies
+            rc = self.ruler_culture[:n] if len(self.ruler_culture) >= n else np.zeros(n, np.int64)
+            self.military = self.military * (1 + cfg.trait_martial_army * (naming.trait_of("martial", rc) - 0.5) * 2)
         rulers = state.tables.get("rulers_system")
         if rulers is not None:   # a martial ruler's armies, a great general
             ids = np.arange(n)
@@ -293,6 +297,8 @@ class States(System):
                        + cfg.riding_reach * knows["riding"] + cfg.bureaucracy_reach * knows["bureaucracy"])
         if rulers is not None:
             self.reach *= rulers.factor("administration", np.arange(n), cfg.ruler_admin_reach)
+        if naming is not None and hasattr(naming, "trait_of"):   # a centralised people's rule reaches further
+            self.reach *= 1 + cfg.trait_central_reach * (naming.trait_of("centralised", rc) - 0.5) * 2
         # Rulers reach as far as they can collect: grain keeps, can be counted and carried
         # to a granary; roots, tubers and tree crops are dug or picked as needed and rot.
         # States whose people live on those reach much less far (Amazonia's chiefdoms were
@@ -437,6 +443,10 @@ class States(System):
         loss = loss * np.where(self.chief[:n], cfg.chiefdom_fade, 1.0)
         if rulers is not None:
             loss = loss * rulers.factor("administration", ids, -cfg.ruler_admin)
+        naming = state.tables.get("naming")
+        if naming is not None and hasattr(naming, "trait_of"):   # a centralised people holds together
+            rc = self.ruler_culture[:n] if len(self.ruler_culture) >= n else np.zeros(n, np.int64)
+            loss = loss * (1 - cfg.trait_central_cohesion * (naming.trait_of("centralised", rc) - 0.5) * 2)
         # A faith shared by rulers and people binds a realm; subjects of another universal
         # faith than their rulers' strain it (systems/religion.py).
         religion = state.tables.get("religion")
@@ -1024,12 +1034,15 @@ class States(System):
         else:
             left = came = np.zeros(n)
         religion = state.tables.get("religion")
+        naming = state.tables.get("naming")
         for sid, nbs in neighbours.items():
             if self.people[sid] < cfg.min_war_people:
                 continue
             # Temper x eagerness: a young, unsated dynasty attacks readily, an old or busy one
             # rarely; chiefs raid more than they conquer.
             temper = float(self.aggression[sid] * self._eagerness(np.array([sid]))[0])
+            if naming is not None:   # a martial people goes to war more readily
+                temper *= 1 + cfg.trait_martial_war * (float(naming.trait_of("martial", [self.ruler_culture[sid]])[0]) - 0.5) * 2
             if self.chief[sid] if sid < len(self.chief) else False:
                 temper *= cfg.chiefdom_war
             rulers = state.tables.get("rulers_system")

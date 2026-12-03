@@ -257,6 +257,7 @@ class Religion(System):
         sf = self.state_faith[np.minimum(own, len(self.state_faith) - 1)]
         rounds = rounds_for(self.scale)
         dt = self.every / rounds
+        rmult = self._receptive(state)
         for _ in range(rounds):
             k = self.kind[faith]
             backed = (sf == faith) & (faith > 0)
@@ -265,7 +266,7 @@ class Religion(System):
             chance = np.zeros(faith.shape)
             _spread_kernel(faith.ravel(), best_f.ravel(), best_s.ravel(), dens.ravel(), k.ravel(),
                            recept, self.kind, sf.ravel(), people.ravel(), cfg.faith_spread, cfg.faith_ruler_pull,
-                           dt, chance.ravel())
+                           dt, rmult, chance.ravel())
             flip = hits(self.rng, chance > 0, chance)
             # Contact first; where the rulers' faith is not next door, they still convert
             # their subjects slowly (flip toward the state faith).
@@ -273,6 +274,18 @@ class Religion(System):
             to_state = flip & ~contact
             faith[contact] = best_f[contact]
             faith[to_state] = sf[to_state]
+
+    def _receptive(self, state):
+        """Per cell: how readily its people take up a new faith, from their culture's traits
+        (pious peoples hold their own, open peoples take up others')."""
+        cfg = state.config
+        naming = state.tables.get("naming")
+        if naming is None or not hasattr(naming, "trait_cells"):
+            return np.ones(state.shape[0] * state.shape[1], np.float32)
+        pious = naming.trait_cells(state, "pious")
+        open_ = naming.trait_cells(state, "open")
+        out = (1 - cfg.trait_pious_hold * (pious - 0.5) * 2) * (1 + cfg.trait_open_faith * (open_ - 0.5) * 2)
+        return np.ascontiguousarray(out, np.float32).ravel()
 
     def _trade(self, state):
         """Merchants and missionaries carry universal faiths along trade routes to far towns."""
@@ -285,6 +298,7 @@ class Religion(System):
         vols = np.array([v for _, _, v in links])
         ref = max(float(np.median(vols)), 1e-9)
         recept = np.array([1.0, cfg.cult_receptive, cfg.universal_receptive])
+        rmult = self._receptive(state)
         rng = self.rng
         for a, b, v in links:
             for x, y in ((a, b), (b, a)):
@@ -292,7 +306,7 @@ class Religion(System):
                 if self.kind[f] != UNIVERSAL or faith[y] == f:
                     continue
                 p = 1 - np.exp(-cfg.faith_trade * self.every * self.zeal[f] * min(v / ref, 3)
-                               * recept[self.kind[faith[y]]])
+                               * recept[self.kind[faith[y]]] * rmult[y])
                 if rng.random() < p:
                     faith[y] = f
 
@@ -457,14 +471,14 @@ def _sect_name(parent, state, rec, rng):
 
 
 @njit(cache=True)
-def _spread_kernel(faith, best_f, best_s, dens, kind, recept, kinds, sf, people, rate, ruler_pull, dt, out):
+def _spread_kernel(faith, best_f, best_s, dens, kind, recept, kinds, sf, people, rate, ruler_pull, dt, rmult, out):
     """Chance each cell changes faith this round: to its strongest neighbouring faith, by that
     faith's pressure against how firmly the cell holds its own (and more readily when the
     rulers share the newcomer), or else toward its rulers' faith."""
     for i in range(faith.shape[0]):
         if not people[i]:
             continue
-        r = recept[kind[i]]
+        r = recept[kind[i]] * rmult[i]
         p = 0.0
         if best_s[i] > 0:
             press = best_s[i] / (best_s[i] + dens[i] + 1e-6)

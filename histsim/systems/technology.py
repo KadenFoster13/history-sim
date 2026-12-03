@@ -197,6 +197,9 @@ class Technology(System):
         # Spread to neighbours that can use it.
         usable = self._allowed(needs, known, self.need_bits)
         ease = (1 + cfg.tech_corridor * needs["water"]) * (1 + cfg.tech_state_spread * needs["state"])
+        naming = state.tables.get("naming")
+        if naming is not None and hasattr(naming, "trait_of"):   # open peoples take up others' ways
+            ease = ease * (1 + cfg.trait_open_tech * (naming.trait_of("open", state.cells["culture"].ravel()[idx]) - 0.5) * 2)
         rounds = rounds_for(self.scale)
         rate = cfg.tech_spread_km_year * dt / rounds / self.kpp
         trade = state.tables.get("trade")

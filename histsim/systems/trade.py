@@ -119,6 +119,10 @@ class Trade(System):
                             shape=(nt, nt)).tocsr()
         tdist, tpred = dijkstra(tgraph, directed=False, return_predecessors=True, limit=cfg.trade_reach)
         people = size.ravel()[towns].astype(np.float64) / 1e4
+        naming = state.tables.get("naming")
+        if naming is not None and hasattr(naming, "trait_of"):   # merchant peoples trade more
+            merc = naming.trait_of("mercantile", state.cells["culture"].ravel()[towns])
+            people = people * np.sqrt(1 + cfg.trait_mercantile * (merc - 0.5) * 2)
         d = np.maximum(tdist, cfg.trade_near) / 100.0
         flow = np.where(np.isfinite(tdist), people[:, None] * people[None, :] / d ** 2, 0.0)
         np.fill_diagonal(flow, 0.0)
@@ -168,6 +172,17 @@ class Trade(System):
                 shore |= shift(sail_grid, dy, dx)
             sea = self.coast_sea.ravel()
             cost = np.where(sea, np.where(shore.ravel(), cfg.sea_cost_sail, cfg.sea_cost), cost)
+            # A seafaring people sails more cheaply; a people of the land builds and keeps
+            # roads, caravans and river barges instead.
+            naming = state.tables.get("naming")
+            if naming is not None and hasattr(naming, "trait_cells") and cfg.trait_seafaring > 0:
+                s = naming.trait_cells(state, "seafaring")
+                lean = (s - 0.5) * 2
+                ashore = np.full(state.shape, 0.0)
+                for dy, dx in DIRECTIONS4:
+                    ashore = np.maximum(ashore, shift(np.where(self.land, lean, -1.0), dy, dx))
+                cost = np.where(land, cost * (1 + cfg.trait_seafaring * lean.ravel()), cost)
+                cost = np.where(sea, cost * (1 - cfg.trait_seafaring * np.clip(ashore.ravel(), -1, 1)), cost)
         else:
             cost = np.where(self.coast_sea.ravel(), cfg.sea_cost, cost)
         return cost.astype(np.float64)
