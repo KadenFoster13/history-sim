@@ -70,6 +70,24 @@ class Technology(System):
                 other = lm[a] != lm[b]
                 a, b = a[other], b[other]
                 self.sea_a, self.sea_b = np.concatenate([a, b]), np.concatenate([b, a])
+        # Further across the open sea, from peoples with seagoing ships: each coastal cell
+        # hears from its nearest few coasts on other land masses within tech_seagoing_km (the
+        # Indianised kingdoms of Southeast Asia, Islam to Sumatra and Java).
+        self.far_a = self.far_b = np.zeros(0, np.int64)
+        if len(cells) > 1 and cfg.tech_seagoing_km > cfg.tech_sea_km:
+            tree = cKDTree(self.xyz[cells])
+            dd, ii = tree.query(self.xyz[cells], k=min(32, len(cells)),
+                                distance_upper_bound=2 * np.sin(cfg.tech_seagoing_km / 6371.0 / 2))
+            lm = world.landmass_id.ravel()
+            fa, fb = [], []
+            for j in range(ii.shape[1]):
+                ok = np.isfinite(dd[:, j]) & (ii[:, j] < len(cells))
+                src = np.where(ok, ii[:, j], 0)
+                ok &= lm[cells[src]] != lm[cells]
+                fa.append(cells[ok])
+                fb.append(cells[src[ok]])
+            if fa:
+                self.far_a, self.far_b = np.concatenate(fa), np.concatenate(fb)
         # Fixed needs: water, hills, ore and river land within reach.
         river = cell_river_flow(world) > 1000
         static = {
@@ -210,6 +228,11 @@ class Technology(System):
             sea = np.zeros(self.n, np.uint64)
             if len(self.sea_a):
                 np.bitwise_or.at(sea, self.sea_a, tech[self.sea_b])
+            if len(self.far_a):
+                from ..tech import bit as _bit
+                sb = tech[self.far_b]
+                ships = (sb & np.uint64(_bit("seagoing"))) != 0
+                np.bitwise_or.at(sea, self.far_a[ships], sb[ships])
             nb = self.neighbours[:, idx]
             near = tech[nb[0]] | tech[nb[1]] | tech[nb[2]] | tech[nb[3]] | sea[idx]
             if offer is not None:

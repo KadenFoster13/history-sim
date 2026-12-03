@@ -171,7 +171,7 @@ STAPLES = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow
            "highland_tuber", "tropical_tuber")
 
 KEEPERS = {"cattle": "farmers", "sheep_goat": "farmers", "pig": "farmers", "fowl": "farmers",
-           "horse": "herders", "camel": "herders"}
+           "horse": "herders", "camel": "herders", "silkworm": "farmers"}
 
 
 @njit(cache=True, parallel=True)

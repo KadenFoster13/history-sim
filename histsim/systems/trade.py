@@ -15,6 +15,15 @@ Every `trade_every` years, once towns have grown:
   knowledge  each link carries what one end knows to the other (much faster than
              overland: systems/technology.py reads `offer`).
   towns      towns on busy routes grow (crossroads, river ports, coasts) and can be fed more.
+  goods      (from 0.15) valuable goods flow from where they come from to the towns that want
+             them, on top of the gravity flows: spices, incense, ivory, furs, amber, gold and
+             silver, salt (worldgen 1.8 and before), silk (kept silkworms), horses (herders),
+             crafts (towns) and grain (farmland by rivers and coasts, for big cities). How far
+             a good is worth carrying depends on its value per weight (spices and silk cross
+             oceans, grain hardly leaves its river), so long routes form: the Indian Ocean, a
+             silk road, caravans across deserts. All goods together add `goods_share` of the
+             gravity flows' volume. Tropical seas are cheaper for sailors (steady trade winds
+             and monsoons).
 
 The `trade` layer is the volume passing through each cell (for the Trade map mode).
 """
@@ -27,9 +36,13 @@ from worldgen.hydrology import cell_river_flow
 
 from ..core.simulation import System
 from .geo import DIRECTIONS4, cell_scale, great_circle_km, touches
-from .population import TRAVEL, _by_biome
+from .population import FARMING, HERDING, TRAVEL, _by_biome
 
 GOODS = ("copper_near", "tin_near", "precious_near")
+# Traded goods: (value per weight, how fast trade in it falls off with distance).
+TRADE_GOODS = {"spices": (10, 0.8), "silk": (10, 0.8), "precious": (10, 0.8), "incense": (8, 0.8),
+               "ivory": (6, 1.3), "furs": (5, 1.3), "amber": (5, 1.3), "horses": (3, 1.3),
+               "crafts": (3, 1.3), "salt": (2, 1.8), "grain": (1, 2.5)}
 
 
 class Trade(System):
@@ -54,10 +67,24 @@ class Trade(System):
         for _ in range(max(0, int(round(1 / self.scale)) - 1)):    # the same width in km on fine maps
             coast_sea |= sea & touches(coast_sea)
         self.coast_sea = coast_sea
-        self.mask = land | coast_sea
+        # Open water within `open_sea_km` of land: crossed only by peoples with seagoing ships
+        # (outriggers, monsoon dhows, Phoenician ships), from the nearest shore.
+        from scipy.ndimage import distance_transform_edt
+        kpp0 = world.grid.km_per_px
+        dist, (ri, ci) = distance_transform_edt(sea, return_indices=True)
+        self.open_sea = sea & ~coast_sea & (dist * kpp0 <= cfg.open_sea_km)
+        self.open_shore = (ri * w + ci).ravel()          # each sea cell's nearest land cell
+        self.mask = land | coast_sea | self.open_sea
         self.base = np.where(land, _by_biome(world.biome, TRAVEL, 1.5) * (1 + world.slope_m_per_km / 40), 1.0
                              ).astype(np.float32)
         self.river = land & (cell_river_flow(world) > 1000)
+        lat = np.abs(world.grid.lat)
+        self.tropic = np.clip((30 - lat) / 10, 0, 1).astype(np.float32)
+        from worldgen import SPECIES
+        keys = [s.key for s in SPECIES]
+        self._silk = keys.index("silkworm") if "silkworm" in keys else None
+        self._horse = keys.index("horse") if "horse" in keys else None
+        self.goods_volume = 0.0
         kpp = world.grid.km_per_px
         cos_lat = np.maximum(np.cos(np.radians(world.grid.lat)), 0.05)
         idx = np.arange(self.n).reshape(h, w)
@@ -132,6 +159,13 @@ class Trade(System):
         far = np.where(np.isfinite(tdist), tdist, np.inf)
         order = np.argsort(far, axis=1).astype(np.int32)
         volume = _accumulate(tpred.astype(np.int32), flow, link_id, order, nl)
+        goods = self._goods_flows(state, cfg, towns, src, tgraph, people, flow, nt, graph)
+        if goods is not None:
+            gflow, gpred = goods
+            gorder = np.argsort(np.where(np.isfinite(gflow[1]), gflow[1], np.inf), axis=1).astype(np.int32)
+            gvol = _accumulate(gpred.astype(np.int32), gflow[0], link_id, gorder, nl)
+            self.goods_volume = float(gvol.sum())
+            volume = volume + gvol
         # Volume on the map: along each link's path, from each end back to its town.
         trade = np.zeros(self.n, np.float32)
         _paint(pred.astype(np.int64), cross_a.astype(np.int64), cross_b.astype(np.int64),
@@ -172,6 +206,8 @@ class Trade(System):
                 shore |= shift(sail_grid, dy, dx)
             sea = self.coast_sea.ravel()
             cost = np.where(sea, np.where(shore.ravel(), cfg.sea_cost_sail, cfg.sea_cost), cost)
+            # Steady trade winds and monsoons make tropical seas regular sailing.
+            cost = np.where(sea & shore.ravel(), cost * (1 - cfg.monsoon_saving * self.tropic.ravel()), cost)
             # A seafaring people sails more cheaply; a people of the land builds and keeps
             # roads, caravans and river barges instead.
             naming = state.tables.get("naming")
@@ -183,9 +219,96 @@ class Trade(System):
                     ashore = np.maximum(ashore, shift(np.where(self.land, lean, -1.0), dy, dx))
                 cost = np.where(land, cost * (1 + cfg.trait_seafaring * lean.ravel()), cost)
                 cost = np.where(sea, cost * (1 - cfg.trait_seafaring * np.clip(ashore.ravel(), -1, 1)), cost)
+            # Open water: by seagoing ships where the nearest shore's people build them.
+            deep = has("seagoing")[self.open_shore]
+            open_sea = self.open_sea.ravel()
+            cost = np.where(open_sea, np.where(deep, cfg.open_sea_cost * (1 - cfg.monsoon_saving * self.tropic.ravel()),
+                                               cfg.closed_sea_cost), cost)
         else:
             cost = np.where(self.coast_sea.ravel(), cfg.sea_cost, cost)
+            cost = np.where(self.open_sea.ravel(), cfg.closed_sea_cost, cost)
         return cost.astype(np.float64)
+
+    def _supply(self, state):
+        """Goods each cell yields (per good, in rich-cell units): gathered, mined or kept by the
+        people living there, as many as are needed to work it."""
+        cfg, world = state.config, self.world
+        from .geo import cell_area_km2
+        if not hasattr(self, "_area"):
+            self._area = cell_area_km2(world)
+        pop = state.cells["population"]
+        work = np.clip(pop / np.maximum(self._area * cfg.goods_density, 1e-6), 0, 1) * self.scale ** 2
+        out = {}
+        for g in ("spices", "incense", "ivory", "furs", "amber", "salt"):
+            layer = getattr(world, g, None)
+            if layer is not None:
+                out[g] = layer * work
+        gold, silver = getattr(world, "gold", None), getattr(world, "silver", None)
+        if gold is not None and silver is not None:
+            out["precious"] = np.clip(gold + silver, 0, 1) * work
+        tamed = state.cells.get("tamed")
+        mode = state.cells["subsistence"]
+        if tamed is not None and self._silk is not None:
+            out["silk"] = ((tamed >> np.uint32(self._silk)) & 1).astype(np.float32) * work
+        if tamed is not None and self._horse is not None:
+            out["horses"] = (((tamed >> np.uint32(self._horse)) & 1) * (mode == HERDING)).astype(np.float32) * work
+        size = state.cells.get("settlement")
+        if size is not None:
+            out["crafts"] = size / 1e4
+        water = self.river | touches(self.world.ocean)
+        out["grain"] = np.where((mode == FARMING) & water, pop / 1e5, 0.0)
+        return out
+
+    def _goods_flows(self, state, cfg, towns, src, tgraph, people, gravity, nt, graph=None):
+        """Flows of valuable goods between towns: supply x demand x value / cost^falloff,
+        over longer reach than the gravity flows, scaled to `goods_share` of their volume."""
+        if cfg.goods_share <= 0 or nt < 2:
+            return None
+        supply = self._supply(state)
+        node_of = np.full(self.n, -1, np.int64)
+        node_of[towns] = np.arange(nt)
+        home = np.where(src >= 0, node_of[np.maximum(src, 0)], -1)
+        ok = home >= 0
+        # Merchants go to the sources of dear goods: a spice island with no town of its own
+        # sells through a port far off (the Moluccas through Java and Malacca).
+        far_home, far_ok = home, ok
+        if graph is not None and cfg.merchant_reach > cfg.trade_link_cost:
+            _, _, src2 = dijkstra(graph, directed=False, indices=towns, min_only=True,
+                                  return_predecessors=True, limit=cfg.merchant_reach)
+            far_home = np.where(src2 >= 0, node_of[np.maximum(src2, 0)], -1)
+            far_ok = far_home >= 0
+        gdist, gpred = dijkstra(tgraph, directed=False, return_predecessors=True, limit=cfg.trade_goods_reach)
+        d = np.maximum(gdist, cfg.trade_near) / 100.0
+        reach = np.isfinite(gdist)
+        demand = people.copy()
+        own = state.cells.get("state")
+        polity = state.tables.get("polity")
+        if own is not None and polity is not None:
+            kinds = np.array([r is not None and r["kind"] in ("kingdom", "empire") for r in polity.records], bool)
+            sid = own.ravel()[towns]
+            demand = demand * (1 + cfg.goods_court_demand * kinds[np.minimum(sid, len(kinds) - 1)])
+        flow = np.zeros((nt, nt), np.float64)
+        for g, (value, falloff) in TRADE_GOODS.items():
+            cell = supply.get(g)
+            if cell is None:
+                continue
+            if value >= cfg.merchant_value:
+                s = np.bincount(far_home[far_ok], weights=cell.ravel()[far_ok], minlength=nt)
+            else:
+                s = np.bincount(home[ok], weights=cell.ravel()[ok], minlength=nt)
+            if s.sum() <= 0:
+                continue
+            dem = demand
+            if g == "grain":   # only big cities buy grain from afar
+                dem = np.where(people * 1e4 >= cfg.grain_city, demand, 0.0)
+            f = value * s[:, None] * dem[None, :] / d ** falloff
+            flow += np.where(reach, f, 0.0)
+        np.fill_diagonal(flow, 0.0)
+        total = flow.sum()
+        if total <= 0:
+            return None
+        flow *= cfg.goods_share * float(gravity.sum()) / total
+        return (flow, gdist), gpred
 
     def _goods(self, state, towns, tdist, src, dist):
         """Copper, tin, gold and silver reach towns within `goods_reach` of a town that has

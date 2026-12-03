@@ -170,6 +170,11 @@ TECHS = (
     T("intercropping", "intercropping", "grow grain and pulses together", "farming",
       needs=("farming", "pulses"), rarity=6, crowd=0.5, earth=-1500,
       effect="land worked harder without rotation"),
+    # Seagoing ships cross open water out of sight of land: Austronesian outriggers
+    # (~1500 BCE), Phoenician ships (~1000 BCE), monsoon dhows across the Indian Ocean.
+    T("seagoing", "seagoing ships", "build ships that cross the open sea", "transport", ("sailing",),
+      needs=("water",), finds=("towns",), rarity=15, crowd=0.8, earth=-1200,
+      effect="trade across open water"),
 )
 
 # Years a technology's methods take to mature: nobody finds it until this long after
@@ -181,7 +186,7 @@ LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copp
        "counting": 2000, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
        "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 1000, "wool": 3000,
        "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300,
-       "raised_fields": 6000, "intercropping": 7000}
+       "raised_fields": 6000, "intercropping": 7000, "seagoing": 2000}
 TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}

@@ -326,6 +326,18 @@ class SimConfig:
     trade_link_cost: float = 600.0      # a town's own trading area: this far (km x travel cost)
     trade_reach: float = 3_000.0        # towns trade with others up to this far along the routes
     trade_near: float = 50.0            # (distances below this count as this, for the gravity rule)
+    goods_share: float = 0.5           # valuable goods add this share of the gravity flows' volume (0.15)
+    trade_goods_reach: float = 12_000.0 # valuable goods travel up to this far along the routes
+    goods_density: float = 2.0          # people per km2 to work a good's land fully
+    goods_court_demand: float = 0.5     # towns in kingdoms and empires want (1 + this) times as much
+    grain_city: float = 40_000.0        # only cities this big buy grain from afar
+    merchant_reach: float = 3_000.0     # merchants fetch dear goods from this far (km x travel cost) from a town
+    merchant_value: float = 5.0         # ... goods worth at least this per weight (spices, silk, incense, ivory, furs, amber, gold)
+    open_sea_km: float = 800.0          # seagoing ships cross open water up to this far from land
+    open_sea_cost: float = 0.6          # ... at this cost per km (sailing along a coast: sea_cost_sail)
+    closed_sea_cost: float = 1e6        # open water for peoples without seagoing ships (impassable)
+    monsoon_saving: float = 0.3         # tropical seas are this much cheaper for sailors
+    trade_power: float = 0.15           # a state with (twice) its share of trade is up to this much stronger
     trade_min_flow: float = 0.05        # a pair trading this much counts toward the longest route
     goods_reach: float = 1_500.0        # ores and metals reach towns this far along the routes
     trade_half: float = 200.0            # trade volume at which a place counts as half "busy"
@@ -351,6 +363,7 @@ class SimConfig:
     tech_corridor: float = 2.0          # ... this much faster (+) along coasts and big rivers
     tech_state_spread: float = 1.0      # ... and inside a state
     tech_sea_km: float = 300.0          # coasts this near across the sea pass knowledge on (by boat)
+    tech_seagoing_km: float = 800.0     # ... and this far from peoples with seagoing ships (their nearest coasts)
     tech_loss_half_life: float = 150.0  # knowledge whose keepers are gone halves in this many years
     tech_town_km: float = 150.0         # "towns" need: a town within this distance
     copper_reach_km: float = 500.0      # ore within reach (before trade carries it further)

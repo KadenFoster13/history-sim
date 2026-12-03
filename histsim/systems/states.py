@@ -291,6 +291,13 @@ class States(System):
         if surging.any():
             self.military = np.where(surging, self.military * cfg.surge_military, self.military)
         self.power = self.military * self.cohesion[:n]
+        # Tolls and markets: a state through whose towns much trade passes is the stronger.
+        trade = state.cells.get("trade")
+        if trade is not None and cfg.trade_power > 0 and float(trade.sum()) > 0:
+            t_share = np.bincount(flat, weights=trade.ravel(), minlength=n)[:n] / float(trade.sum())
+            p_share = self.people / max(float(self.people.sum()), 1e-9)
+            ratio = t_share / np.maximum(p_share, 1e-9)
+            self.power = self.power * (1 + cfg.trade_power * np.clip(ratio - 1, -0.5, 1.0))
         self.reach = cfg.reach_km * (1 + cfg.reach_growth * np.log10(1 + self.people / 1e5))
         # The technology of rule carries a state's grip further.
         self.reach *= (1 + cfg.writing_reach * knows["writing"] + cfg.roads_reach * knows["roads"]

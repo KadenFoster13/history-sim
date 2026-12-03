@@ -120,9 +120,9 @@ class FarmingAndTownTests(unittest.TestCase):
         system = next(s for s in self.sim.systems if s.name == "settlements")
         limit = system.feed_limit(st)
         size = st.cells["settlement"]
-        # Nobody outgrows their food (within 2%: trade, which the limit counts, moves on after
-        # the towns in the same year).
-        self.assertTrue((size <= limit * 1.02 + 1).all())
+        # Nobody outgrows their food (within 5%: trade, which the limit counts, moves on after
+        # the towns in the same year, and valuable goods shift it more).
+        self.assertTrue((size <= limit * 1.05 + 1).all())
         tech = st.cells["tech"]
         saved = tech.copy()
         try:
@@ -202,6 +202,15 @@ class TradeTests(unittest.TestCase):
             partners[b] |= int(tech[a])
         for cell, known in partners.items():
             self.assertEqual(int(trade.offer[cell]) & ~known, 0)
+
+    def test_valuable_goods_add_long_flows(self):
+        st = self.sim.state
+        trade = st.tables["trade"]
+        supply = trade._supply(st)
+        for g in ("crafts", "salt", "grain"):
+            self.assertIn(g, supply)
+            self.assertTrue((supply[g] >= 0).all())
+        self.assertGreater(trade.goods_volume, 0)
 
 
 if __name__ == "__main__":
