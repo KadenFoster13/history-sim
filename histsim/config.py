@@ -382,6 +382,36 @@ class SimConfig:
     immunity_half_life: float = 40.0    # survivors' immunity halves in this many years (new generations)
     epidemic_event_deaths: float = 1e6  # outbreaks killing this many make the chronicle
 
+    # Rulers and dynasties (phase 5 step 2; systems/rulers.py). A ruler's values (0..1) act as
+    # 1 + strength x (value - 0.5) x 2.
+    ruler_spread: float = 0.18          # spread of rulers' values around 0.5
+    ruler_talent_share: float = 0.4     # share of administration, martial and diplomacy from one shared ability
+    heir_likeness: float = 0.4          # an heir's values: this share from the parent, the rest drawn anew
+    ruler_admin: float = 0.3            # administration: cohesion loss x(1 -/+), big realms hold x(1 +/-)
+    ruler_admin_reach: float = 0.15     # ... and rule reaches this much further or less
+    ruler_martial: float = 0.3          # martial: armies x(1 +/-), war-weariness (half this)
+    ruler_diplomacy: float = 0.5        # diplomacy: alliances and submissions x(1 +/-), peace sooner
+    ruler_death_base: float = 0.008     # yearly chance a ruler dies (war, accident, illness at any age),
+    ruler_death_old: float = 0.006      #   plus this x exp((age - 30) / ruler_death_years)
+    ruler_death_years: float = 11.0
+    ruler_overthrow: float = 0.012      # yearly chance of being overthrown x (1 - cohesion)^2
+    heir_age: tuple = (12, 40)          # an heir comes to the throne at an age in this range
+    usurper_age: tuple = (25, 50)       # ... a new house's founder
+    heir_chance: float = 0.75           # a ruler leaves a direct heir
+    relative_new_house: float = 0.1     # with none and no crisis: a new house inherits (through a daughter, a cousin)
+    crisis_chance: float = 0.35         # with none: chance of a war of succession (x (1.5 - cohesion))
+    crisis_cohesion: float = 0.2        # ... which costs this much cohesion
+    crisis_new_house: float = 0.3       # ... and puts a new house on the throne this often
+    coup_new_house: float = 0.5         # an overthrow or fallen capital puts a new house on the throne this often (else a kinsman)
+    capital_ruler_falls: float = 0.5    # a ruler falls with the capital this often
+    reign_drive: float = 0.5            # a new reign's drive to expand: at least this x ambition
+    name_reuse: float = 0.6             # an heir takes a name already borne in the house this often
+    epithet_years: int = 15             # a reign this long with a value of at least
+    epithet_value: float = 0.8          #   this earns an epithet,
+    great_growth: float = 1.5           #   "the Great" if the realm grew this much in people
+    general_rate: float = 0.01          # yearly chance a great general rises on a side at war (x martial)
+    general_boost: float = 0.4          # ... lifting its armies by up to this until the war ends
+
     # Religion (phase 5 step 1; systems/religion.py)
     faith_every: int = 10               # faiths found, spread and convert this often
     faith_found_rate: float = 2e-4      # universal faiths founded per year per million weighted literate townspeople

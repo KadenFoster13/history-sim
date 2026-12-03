@@ -277,6 +277,11 @@ class States(System):
                                       cfg.iron_war * knows["iron"]]) \
             + cfg.chariot_war * knows["chariot"] + cfg.armies_war * knows["armies"]
         self.military = military_sum * arms
+        rulers = state.tables.get("rulers_system")
+        if rulers is not None:   # a martial ruler's armies, a great general
+            ids = np.arange(n)
+            self.military = self.military * rulers.factor("martial", ids, cfg.ruler_martial) \
+                * np.where(ids < len(rulers.general), rulers.general[np.minimum(ids, len(rulers.general) - 1)], 1.0)
         # A steppe surge: riders united under one ruler fight far above their numbers.
         surging = self.surge_until[:n] > state.year
         if surging.any():
@@ -286,6 +291,8 @@ class States(System):
         # The technology of rule carries a state's grip further.
         self.reach *= (1 + cfg.writing_reach * knows["writing"] + cfg.roads_reach * knows["roads"]
                        + cfg.riding_reach * knows["riding"] + cfg.bureaucracy_reach * knows["bureaucracy"])
+        if rulers is not None:
+            self.reach *= rulers.factor("administration", np.arange(n), cfg.ruler_admin_reach)
         # Rulers reach as far as they can collect: grain keeps, can be counted and carried
         # to a granary; roots, tubers and tree crops are dug or picked as needed and rot.
         # States whose people live on those reach much less far (Amazonia's chiefdoms were
@@ -420,10 +427,16 @@ class States(System):
         # Big states also overextend: elites multiply and quarrel, provinces drift apart.
         # Scribes and officials (bureaucracy, writing) let much bigger states hold together.
         hold = cfg.overextension_people * (1 + cfg.bureaucracy_hold * k["bureaucracy"] + cfg.writing_hold * k["writing"])
+        rulers = state.tables.get("rulers_system")
+        ids = np.arange(n)
+        if rulers is not None:   # an able administrator holds a big realm together
+            hold = hold * rulers.factor("administration", ids, cfg.ruler_admin)
         overextension = 1 + self.people / hold
         # Written law and great monuments slow the loss; chiefs' authority fades fast.
         loss = cfg.cohesion_loss * (1 - cfg.law_cohesion * k["law"] - cfg.monument_cohesion * k["monuments"])
         loss = loss * np.where(self.chief[:n], cfg.chiefdom_fade, 1.0)
+        if rulers is not None:
+            loss = loss * rulers.factor("administration", ids, -cfg.ruler_admin)
         # A faith shared by rulers and people binds a realm; subjects of another universal
         # faith than their rulers' strain it (systems/religion.py).
         religion = state.tables.get("religion")
@@ -449,7 +462,8 @@ class States(System):
         # state still digesting recent gains holds back.
         alive = np.array([r is not None and r["ended"] is None for r in self.records[:n]])
         self.drive[:n] *= np.exp(-dt / cfg.drive_years)
-        renew = alive & (self.rng.random(n) < 1 - np.exp(-dt / cfg.dynasty_years))
+        # (with rulers, new houses bring the renewal: systems/rulers.py)
+        renew = alive & (self.rng.random(n) < 1 - np.exp(-dt / cfg.dynasty_years)) & (rulers is None)
         self.drive[:n] = np.where(renew, np.maximum(self.drive[:n], self.rng.uniform(0.3, 1.0, n)), self.drive[:n])
         self.gained[:n] *= np.exp(-dt / cfg.digest_years)
 
@@ -931,6 +945,9 @@ class States(System):
         self._rec_version += 1
         lose["capital_name"] = self._place_name(state, cell) or lose["capital_name"]
         self.cohesion[loser] = max(0.02, self.cohesion[loser] - 0.15)
+        rulers = state.tables.get("rulers_system")
+        if rulers is not None:
+            rulers.capital_falls(state, self, loser)
         self._distances(state, only=loser)
         for war in self.wars.values():
             if loser in war["attackers"] + war["defenders"]:
@@ -1015,8 +1032,11 @@ class States(System):
             temper = float(self.aggression[sid] * self._eagerness(np.array([sid]))[0])
             if self.chief[sid] if sid < len(self.chief) else False:
                 temper *= cfg.chiefdom_war
+            rulers = state.tables.get("rulers_system")
             sit = Situation(id=sid, year=year, power=float(self.power[sid]), cohesion=float(self.cohesion[sid]),
-                            aggression=temper, wars=wars_of.get(sid, 0))
+                            aggression=temper, wars=wars_of.get(sid, 0),
+                            diplomacy=float(rulers.factor("diplomacy", [sid], cfg.ruler_diplomacy)[0])
+                            if rulers is not None else 1.0)
             for other, count, ratio in nbs:
                 pair = (min(sid, other), max(sid, other))
                 sit.neighbours.append(Neighbour(
@@ -1087,7 +1107,13 @@ class States(System):
             sides = war["attackers"] + war["defenders"]
             alive = all(records[s]["ended"] is None for s in war["attackers"]) and \
                 any(records[s]["ended"] is None for s in war["defenders"])
-            war["_weariness"] += dt / cfg.war_years
+            pace = 1.0
+            rulers = state.tables.get("rulers_system")
+            if rulers is not None:
+                a0, d0 = war["attackers"][0], war["defenders"][0]
+                pace = (rulers.factor("martial", [a0], -0.5 * cfg.ruler_martial)[0]
+                        * max(rulers.factor("diplomacy", [a0, d0], cfg.ruler_diplomacy)))
+            war["_weariness"] += dt / cfg.war_years * pace
             chance = 1 - np.exp(-dt / cfg.war_years * war["_weariness"])
             if alive and not war["capital_fell"] and self.rng.random() >= chance:
                 continue
@@ -1250,6 +1276,9 @@ class States(System):
                                  f"ruling {_people(self.people[top])}.", state_id=top)
 
     def _end_state(self, state, sid, fate):
+        rulers = state.tables.get("rulers_system")
+        if rulers is not None:
+            rulers.state_ends(state, sid)
         rec = state.tables["states"][sid]
         if rec["ended"] is None:
             rec["ended"] = state.year

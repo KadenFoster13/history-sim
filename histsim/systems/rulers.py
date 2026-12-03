@@ -1,0 +1,358 @@
+"""Rulers, dynasties and great generals (phase 5 step 2).
+
+Every state has a ruler; city-states, kingdoms and empires name theirs (chiefdoms' chiefs
+are kept as values only). A ruler has an age and four values (0..1, 0.5 typical):
+
+  administration  cohesion slips more slowly, big realms hold together better, rule
+                  reaches a little further, succession crises bite less
+  martial         armies fight better, war-weariness builds more slowly
+  diplomacy       alliances come more readily, small neighbours submit more readily,
+                  wars end sooner
+  ambition        a disposition, not a skill: how eagerly the ruler goes to war (the
+                  state's temper, which was a random draw per state before)
+
+Values are correlated (some rulers are simply abler) and an heir takes after a parent
+only in part (regression to the mean). Reigns end by death (likelier with age), by being
+overthrown (likelier when cohesion is low), or with a fallen capital. An heir usually
+succeeds; with none, a relative may, or a succession crisis breaks out (cohesion falls,
+provinces break away more readily) and a new house may take the throne. Overthrows,
+fallen capitals and new states found new houses, and a new house is eager to expand (the
+renewal that was a random draw before). A reign that showed an outstanding value earns
+an epithet (the Great, the Conqueror, the Lawgiver, the Wise).
+
+In wars a great general now and then rises on one side and lifts its armies until the
+war ends.
+
+States read these values from `state.tables["rulers"]` (systems/states.py, agents/ai.py).
+Tables (saved): `rulers`, `dynasties`, `generals`.
+"""
+import numpy as np
+
+from ..core.simulation import System
+
+NAMED_KINDS = ("city-state", "kingdom", "empire")
+EPITHETS = {"administration": "the Lawgiver", "martial": "the Conqueror", "diplomacy": "the Wise",
+            "ambition": "the Bold"}
+
+
+class Rulers(System):
+    name = "rulers"
+
+    def __init__(self):
+        self.every = None
+
+    def setup(self, state):
+        cfg = state.config
+        self.every = cfg.step_years
+        self.rng = state.rng.get("rulers")
+        self.name_rng = state.rng.get("ruler_names")
+        state.tables["rulers"] = self.records = [None]
+        state.tables["dynasties"] = self.houses = [None]
+        state.tables["generals"] = self.generals = []
+        state.saved_tables.update({"rulers", "dynasties", "generals"})
+        state.tables["rulers_system"] = self
+        self.cfg = cfg
+        n = 1
+        self.values = np.full((n, 4), 0.5)          # by state: administration, martial, diplomacy, ambition
+        self.age = np.zeros(n)
+        self.since = np.zeros(n)
+        self.ruler = np.zeros(n, np.int64)          # by state: current named ruler's record (0 = none)
+        self.house = np.zeros(n, np.int64)
+        self.house_since = np.zeros(n)
+        self.start_people = np.zeros(n)
+        self.general = np.ones(n)                   # by state: military factor from a great general
+        self.general_war = np.full(n, -1, np.int64)
+        self._known = 1
+        self._names_used = {}                       # state -> {name: count} (regnal numbers)
+
+    # ------------------------------------------------------------- factors
+    def factor(self, which, sids, strength):
+        """1 + strength x (value - 0.5) x 2 for states `sids` (1 for unknown states)."""
+        col = ("administration", "martial", "diplomacy", "ambition").index(which)
+        sids = np.asarray(sids)
+        v = np.where(sids < len(self.values), self.values[np.minimum(sids, len(self.values) - 1), col], 0.5)
+        return 1 + strength * (v - 0.5) * 2
+
+    def temper(self, sid):
+        """The state's temper from its ruler's ambition: the same spread as the random draw
+        it replaces (lognormal, sigma 0.45)."""
+        a = self.values[sid, 3] if sid < len(self.values) else 0.5
+        return float(np.exp(0.45 * (a - 0.5) / 0.18))
+
+    # --------------------------------------------------------------- draws
+    def _draw(self, parent=None):
+        cfg = self.cfg
+        talent = self.rng.normal()
+        z = cfg.ruler_talent_share ** 0.5 * talent + (1 - cfg.ruler_talent_share) ** 0.5 * self.rng.normal(size=4)
+        z[3] = self.rng.normal()                     # ambition is a temper, not a talent
+        v = 0.5 + cfg.ruler_spread * z
+        if parent is not None:
+            v = cfg.heir_likeness * parent + (1 - cfg.heir_likeness) * v
+        return np.clip(v, 0.02, 0.98)
+
+    def _grow(self, n):
+        old = len(self.values)
+        if n <= old:
+            return
+        extra = n - old + 64
+        self.values = np.concatenate([self.values, np.full((extra, 4), 0.5)])
+        for name in ("age", "since", "house_since", "start_people"):
+            setattr(self, name, np.concatenate([getattr(self, name), np.zeros(extra)]))
+        self.ruler = np.concatenate([self.ruler, np.zeros(extra, np.int64)])
+        self.house = np.concatenate([self.house, np.zeros(extra, np.int64)])
+        self.general = np.concatenate([self.general, np.ones(extra)])
+        self.general_war = np.concatenate([self.general_war, np.full(extra, -1, np.int64)])
+
+    # ----------------------------------------------------------------- step
+    def step(self, state):
+        self.cfg = cfg = state.config
+        polity = state.tables.get("polity")
+        if polity is None:
+            return
+        records = polity.records
+        n = len(records)
+        self._grow(n)
+        year = state.year
+        # New states: a founder and a new house.
+        for sid in range(self._known, n):
+            if records[sid] is not None and records[sid]["ended"] is None:
+                self._new_house(state, polity, sid, founder=True)
+        self._known = n
+        alive = np.array([s for s in polity.alive_ids()], np.int64)
+        if not len(alive):
+            return
+        dt = self.every
+        self.age[alive] += dt
+        people = polity.people if len(polity.people) >= n else np.zeros(n)
+        # Reigns end: death, likelier with age; overthrow, likelier with low cohesion.
+        mort = cfg.ruler_death_base + cfg.ruler_death_old * np.exp((self.age[alive] - 30) / cfg.ruler_death_years)
+        coh = polity.cohesion[alive]
+        coup = cfg.ruler_overthrow * (1 - coh) ** 2 * self.factor("administration", alive, -0.5)
+        dies = self.rng.random(len(alive)) < 1 - np.exp(-mort * dt)
+        falls = ~dies & (self.rng.random(len(alive)) < 1 - np.exp(-coup * dt))
+        for k in np.flatnonzero(dies | falls):
+            self._end_reign(state, polity, int(alive[k]), "overthrown" if falls[k] else "died")
+        # Named rulers for states that became more than chiefdoms.
+        for sid in alive:
+            if self.ruler[sid] == 0 and records[sid]["kind"] in NAMED_KINDS:
+                self._name_ruler(state, polity, int(sid))
+        # Temper follows the ruler.
+        polity.aggression[alive] = [self.temper(int(s)) for s in alive]
+        self._generals(state, polity, people)
+        self._dynasty_stats(state)
+
+    # ------------------------------------------------------------- reigns
+    def _new_house(self, state, polity, sid, founder=False, reason=None):
+        """A new ruling house takes the throne of `sid` (its founder rules)."""
+        cfg = self.cfg
+        house = len(self.houses)
+        name = self._house_name(state, polity, sid)
+        self.houses.append({"id": house, "name": name, "state": int(sid), "founded": state.year, "ended": None,
+                            "rulers": 0, "reason": reason or ("founded the state" if founder else "seized the throne")})
+        old = self.house[sid]
+        if old and self.houses[old]["ended"] is None:
+            self.houses[old]["ended"] = state.year
+        self.house[sid] = house
+        self.house_since[sid] = state.year
+        self.values[sid] = self._draw()
+        self.age[sid] = self.rng.uniform(*cfg.usurper_age)
+        self.since[sid] = state.year
+        self.ruler[sid] = 0
+        self.start_people[sid] = polity.people[sid] if sid < len(polity.people) else 0.0
+        if not founder:   # a new house is eager to expand (the drive a dynasty brings)
+            polity.drive[sid] = max(polity.drive[sid], self.rng.uniform(0.3, 1.0))
+        polity.records[sid]["dynasty"] = house
+        if polity.records[sid]["kind"] in NAMED_KINDS:
+            self._name_ruler(state, polity, sid)
+
+    def _heir(self, state, polity, sid):
+        cfg = self.cfg
+        self.values[sid] = self._draw(parent=self.values[sid])
+        self.age[sid] = self.rng.uniform(*cfg.heir_age)
+        self.since[sid] = state.year
+        self.ruler[sid] = 0
+        self.start_people[sid] = polity.people[sid] if sid < len(polity.people) else 0.0
+        polity.drive[sid] = max(polity.drive[sid], cfg.reign_drive * self.values[sid, 3])
+        if polity.records[sid]["kind"] in NAMED_KINDS:
+            self._name_ruler(state, polity, sid)
+
+    def _end_reign(self, state, polity, sid, how):
+        """The reign in `sid` ends (`how`: died, overthrown, capital); who comes next."""
+        cfg = self.cfg
+        old = int(self.ruler[sid])
+        rec = polity.records[sid]
+        notable = polity._notable(sid, sid)
+        prev = self.records[old] if old else None
+        if prev is not None:
+            prev["to"] = state.year
+            prev["end"] = how
+            prev["epithet"] = self._epithet(polity, sid, prev)
+            if prev["epithet"]:
+                prev["name"] = f"{prev['name']} {prev['epithet']}"
+        who = prev["name"] if prev else None
+        if how in ("overthrown", "capital") and self.rng.random() >= self.cfg.coup_new_house:
+            # A kinsman takes over: the house keeps the throne.
+            self._heir(state, polity, sid)
+            if notable and who:
+                verb = "is overthrown by a kinsman" if how == "overthrown" else "falls with the capital"
+                state.event("ruler", f"{who} of the {rec['title']} {verb}; {self._current_name(sid)} "
+                                     f"takes the throne.", state_id=int(sid), ruler=int(self.ruler[sid]))
+            return
+        if how in ("overthrown", "capital"):
+            self._new_house(state, polity, sid, reason="overthrew the old house" if how == "overthrown"
+                            else "took the throne after the capital fell")
+            if notable and who:
+                verb = "is overthrown" if how == "overthrown" else "falls with the capital"
+                state.event("ruler", f"{who} of the {rec['title']} {verb}; "
+                                     f"{self._current_name(sid)} of the house of {self.houses[self.house[sid]]['name']} "
+                                     f"takes the throne.", state_id=int(sid), ruler=int(self.ruler[sid]))
+            return
+        coh = polity.cohesion[sid]
+        if self.rng.random() < cfg.heir_chance:
+            self._heir(state, polity, sid)
+            if notable and who:
+                state.event("ruler", f"{who} of the {rec['title']} dies after "
+                                     f"{state.year - int(prev['from'])} years on the throne; "
+                                     f"{self._current_name(sid)} succeeds.", state_id=int(sid),
+                            ruler=int(self.ruler[sid]))
+            return
+        # No direct heir: a relative, or a crisis.
+        crisis_p = cfg.crisis_chance * (1.5 - coh) * self.factor("administration", [sid], -cfg.ruler_admin)[0]
+        if self.rng.random() < min(crisis_p, 1.0):
+            polity.cohesion[sid] = max(0.02, polity.cohesion[sid] - cfg.crisis_cohesion)
+            if self.rng.random() < cfg.crisis_new_house:
+                self._new_house(state, polity, sid, reason="won a war of succession")
+            else:
+                self._heir(state, polity, sid)
+            if notable:
+                state.event("ruler", f"{who or 'The ruler'} of the {rec['title']} dies without an heir; "
+                                     f"a war of succession ends with {self._current_name(sid)} "
+                                     f"of the house of {self.houses[self.house[sid]]['name']} on the throne.",
+                            state_id=int(sid), ruler=int(self.ruler[sid]))
+        elif self.rng.random() < cfg.relative_new_house:
+            self._new_house(state, polity, sid, reason="inherited through a daughter or a cousin")
+        else:
+            self._heir(state, polity, sid)
+
+    def capital_falls(self, state, polity, sid):
+        """Called by the states system: a fallen capital may take its ruler with it."""
+        self.cfg = state.config
+        if sid < len(self.values) and self.rng.random() < self.cfg.capital_ruler_falls:
+            self._end_reign(state, polity, sid, "capital")
+
+    def state_ends(self, state, sid):
+        if sid < len(self.ruler):
+            r = int(self.ruler[sid])
+            if r and self.records[r]["to"] is None:
+                self.records[r]["to"] = state.year
+                self.records[r]["end"] = "the state ended"
+            h = int(self.house[sid])
+            if h and self.houses[h]["ended"] is None:
+                self.houses[h]["ended"] = state.year
+
+    def _epithet(self, polity, sid, rec):
+        cfg = self.cfg
+        years = rec.get("to", 0) - rec["from"]
+        if years < cfg.epithet_years:
+            return None
+        grew = (polity.people[sid] if sid < len(polity.people) else 0) / max(self.start_people[sid], 1.0)
+        vals = dict(zip(("administration", "martial", "diplomacy", "ambition"),
+                        (rec["administration"], rec["martial"], rec["diplomacy"], rec["ambition"])))
+        best = max(vals, key=vals.get)
+        if vals[best] < cfg.epithet_value:
+            return None
+        if grew >= cfg.great_growth and vals[best] >= cfg.epithet_value and best != "ambition":
+            return "the Great"
+        if best in ("martial", "ambition") and grew < 1.2:   # conquerors and the bold must show it
+            return None
+        return EPITHETS[best]
+
+    # ------------------------------------------------------------- names
+    def _lang(self, state, polity, sid):
+        naming = state.tables.get("naming")
+        c = polity.records[sid]["culture"]
+        return naming.language_of(state, c) if naming is not None and c else None
+
+    def _person(self, lang):
+        rng = self.name_rng
+        for _ in range(20):
+            name = lang.spell(lang.root(rng, syllables=int(rng.integers(2, 4))))
+            if 3 <= len(name) <= 11:
+                return name
+        return name
+
+    def _house_name(self, state, polity, sid):
+        lang = self._lang(state, polity, sid)
+        return self._person(lang) if lang is not None else f"House {len(self.houses)}"
+
+    def _name_ruler(self, state, polity, sid):
+        lang = self._lang(state, polity, sid)
+        used = self._names_used.setdefault(sid, {})
+        # Houses reuse their names (Louis, Henry): an heir often takes one already borne.
+        house_names = [r["base"] for r in self.records[1:] if r and r["dynasty"] == self.house[sid]][-6:]
+        if house_names and self.rng.random() < self.cfg.name_reuse:
+            base = house_names[int(self.rng.integers(len(house_names)))]
+        else:
+            base = self._person(lang) if lang is not None else f"Ruler {len(self.records)}"
+        used[base] = used.get(base, 0) + 1
+        roman = _roman(used[base])
+        name = f"{base} {roman}" if used[base] > 1 else base
+        if used[base] == 2:   # the first of the name becomes "I" in hindsight
+            for r in self.records[1:]:
+                if r and r["state"] == sid and r["base"] == base and r["name"] == base:
+                    r["name"] = f"{base} I"
+        rid = len(self.records)
+        v = self.values[sid]
+        self.records.append({"id": rid, "name": name, "base": base, "state": int(sid),
+                             "dynasty": int(self.house[sid]), "born": int(state.year - self.age[sid]),
+                             "from": int(state.year), "to": None, "end": None, "epithet": None,
+                             "administration": round(float(v[0]), 2), "martial": round(float(v[1]), 2),
+                             "diplomacy": round(float(v[2]), 2), "ambition": round(float(v[3]), 2)})
+        self.ruler[sid] = rid
+        self.houses[self.house[sid]]["rulers"] += 1
+        polity.records[sid]["ruler"] = rid
+
+    def _current_name(self, sid):
+        r = int(self.ruler[sid])
+        return self.records[r]["name"] if r else "a new ruler"
+
+    # ------------------------------------------------------------ generals
+    def _generals(self, state, polity, people):
+        """Great generals rise now and then in wars and lift their side until it ends."""
+        cfg = self.cfg
+        active = set(polity.wars)
+        for sid in np.flatnonzero(self.general_war >= 0):
+            if int(self.general_war[sid]) not in active:
+                self.general[sid] = 1.0
+                self.general_war[sid] = -1
+        for wid, war in polity.wars.items():
+            for side in (war["attackers"], war["defenders"]):
+                sid = side[0]
+                if sid >= len(self.general) or self.general_war[sid] >= 0:
+                    continue
+                chance = 1 - np.exp(-cfg.general_rate * self.every * self.factor("martial", [sid], 1.0)[0])
+                if self.rng.random() >= chance:
+                    continue
+                self.general[sid] = 1 + cfg.general_boost * self.rng.uniform(0.5, 1.0)
+                self.general_war[sid] = wid
+                lang = self._lang(state, polity, sid)
+                name = self._person(lang) if lang is not None else "a general"
+                self.generals.append({"id": len(self.generals), "name": name, "state": int(sid), "war": int(wid),
+                                      "year": state.year, "boost": round(float(self.general[sid]), 2)})
+                if polity._notable(sid, sid):
+                    state.event("ruler", f"{name}, a great general, leads the armies of the "
+                                         f"{polity.records[sid]['title']}.", state_id=int(sid), war=int(wid))
+
+    def _dynasty_stats(self, state):
+        recs = [r for r in self.records[1:] if r and r["to"] is not None and r["end"] != "the state ended"]
+        if recs:
+            state.stats["reign_years_mean"] = float(np.mean([r["to"] - r["from"] for r in recs[-200:]]))
+
+
+def _roman(n):
+    out = ""
+    for v, s in ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= v:
+            out += s
+            n -= v
+    return out

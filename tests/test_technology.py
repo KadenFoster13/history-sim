@@ -190,7 +190,9 @@ class TradeTests(unittest.TestCase):
         for g, arrived in trade.goods.items():
             self.assertEqual(arrived.dtype, bool)
             self.assertEqual(arrived.shape, system.static[g].shape)
-        # What a town is offered is what its partners know.
+        # What a town is offered is what its partners know (routes are worked out every 50
+        # years and knowledge can fade in between, so work them out again now).
+        trade.step(st)
         tech = st.cells["tech"].ravel()
         partners = {}
         for a, b, _ in trade.links:

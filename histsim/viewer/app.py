@@ -518,6 +518,16 @@ class HistoryViewer:
             if top:
                 rows += [("", "", "gap"), ("Largest states", "", "head")]
                 rows += [(states[sid]["title"], _count(people[sid]), "sub") for sid in top]
+                rulers = tables.get("rulers")
+                year = getattr(self, "year", None)
+                if rulers and year is not None:     # who rules the largest one now
+                    sid = top[0]
+                    now = [r for r in rulers[1:] if r and r["state"] == sid and r["from"] <= year
+                           and (r["to"] is None or r["to"] > year)]
+                    if now:
+                        houses = tables.get("dynasties") or []
+                        h = houses[now[-1]["dynasty"]] if now[-1]["dynasty"] < len(houses) else None
+                        rows += [(f"ruled by {now[-1]['name']}" + (f", house of {h['name']}" if h else ""), "", "sub")]
         cult = layers.get("culture")
         records = tables.get("cultures")
         if cult is not None and records:

@@ -38,6 +38,7 @@ class Situation:
     cohesion: float
     aggression: float           # this state's temper, 0.2 (cautious) .. 2 (warlike)
     wars: int                   # wars we are fighting now
+    diplomacy: float = 1.0      # our ruler's skill at diplomacy (x alliances and submissions)
     neighbours: list = field(default_factory=list)
 
 
@@ -75,14 +76,14 @@ class StateAI:
                     actions.append(("war", best.id))
         for nb in s.neighbours:                           # small neighbours may submit
             if (not nb.at_war and nb.ratio >= cfg.submit_ratio and nb.threat <= 1 / cfg.submit_ratio
-                    and self.rng.random() < cfg.submit_chance):
+                    and self.rng.random() < cfg.submit_chance * s.diplomacy):
                 actions.append(("annex", nb.id))
                 break
         for nb in s.neighbours:                           # seek protection against a giant
             if nb.threat > cfg.alliance_threat and not nb.at_war:
                 for friend in s.neighbours:
                     if (friend.id != nb.id and not friend.at_war and not friend.allied
-                            and friend.ratio > 0.3 and self.rng.random() < cfg.alliance_chance):
+                            and friend.ratio > 0.3 and self.rng.random() < cfg.alliance_chance * s.diplomacy):
                         actions.append(("ally", friend.id))
                         break
                 break
