@@ -420,7 +420,7 @@ class SimConfig:
     reign_drive: float = 0.5            # a new reign's drive to expand: at least this x ambition
     name_reuse: float = 0.6             # an heir takes a name already borne in the house this often
     epithet_years: int = 15             # a reign this long with a value of at least
-    epithet_value: float = 0.8          #   this earns an epithet,
+    epithet_value: float = 0.88         #   this earns an epithet,
     great_growth: float = 1.5           #   "the Great" if the realm grew this much in people
     general_rate: float = 0.01          # yearly chance a great general rises on a side at war (x martial)
     general_boost: float = 0.4          # ... lifting its armies by up to this until the war ends

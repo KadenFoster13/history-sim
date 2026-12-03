@@ -401,8 +401,8 @@ class Cultures(System):
         if people > 30_000:
             r, c = divmod(int(seed_cell), self.area.shape[1])
             lat, lon = float(state.world.grid.lat[r, c]), float(state.world.grid.lon[r, c])
-            why = "have grown apart from" if reason == "spread" else "long cut off, have become a people apart from"
-            state.event("culture", f"The {records[new]['name']} {why} the {parent['name']}; "
+            why = " have grown apart from" if reason == "spread" else ", long cut off, have become a people apart from"
+            state.event("culture", f"The {records[new]['name']}{why} the {parent['name']}; "
                                    f"their speech is now a language of its own.", culture=new, parent=cid,
                         lat=lat, lon=lon)
 

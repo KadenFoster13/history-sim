@@ -671,9 +671,9 @@ class States(System):
             ew = lambda v: "E" if v >= 0 else "W"
             hl, hn = float(world.grid.lat.flat[home]), float(world.grid.lon.flat[home])
             state.event("migration", f"Driven by drought, the {people} leave their land near {abs(hl):.0f}{ns(hl)} "
-                                     f"{abs(hn):.0f}{ew(hn)}: about {m_total / 1e6:.1f} million move into the "
+                                     f"{abs(hn):.0f}{ew(hn)}: about {_people(m_total)} move into the "
                                      f"farmland near {abs(tl):.0f}{ns(tl)} {abs(tn):.0f}{ew(tn)} and take it, some "
-                                     f"{killed / 1e6:.1f} million dying in the fighting.",
+                                     f"{_people(killed)} dying in the fighting.",
                         people=round(m_total), deaths=round(killed), lat=tl, lon=tn)
 
     # ------------------------------------------------------------- formation

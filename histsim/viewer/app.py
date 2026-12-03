@@ -233,6 +233,29 @@ class HistoryViewer:
         self.btn_enhance.on_clicked(lambda _: self.enhance())
         self.btn_clear = Button(self.fig.add_axes([0.095, 0.94, 0.06, 0.04]), "Clear")
         self.btn_clear.on_clicked(lambda _: self.clear_enhanced())
+        if not self.source.live and hasattr(self.source, "run"):
+            self.btn_chronicle = Button(self.fig.add_axes([0.16, 0.94, 0.085, 0.04]), "Chronicle")
+            self.btn_chronicle.on_clicked(lambda _: self.show_chronicle())
+
+    def show_chronicle(self):
+        """The chronicle of the chapter the map is showing, in a window of its own."""
+        import textwrap
+        from ..analysis.chronicle import Chronicle
+        if getattr(self, "_chronicle", None) is None:
+            self._chronicle = Chronicle(self.source.run, self.world)
+        c = self._chronicle
+        year = int(self.source.year)
+        spans = c.chapters(self.source.first_year, self.source.last_year + 1)
+        y0, y1 = next(((a, b) for a, b in spans if a <= year < b), spans[-1])
+        lines = []
+        for para in c.chapter(y0, y1):
+            text = para.replace("**", "").replace("### ", "")
+            lines += textwrap.wrap(text, 115) if text else [""]
+        fig = plt.figure(figsize=(11, 8.5))
+        fig.canvas.manager.set_window_title(f"Chronicle: {c.when(y0)} to {c.when(y1 - 1)}")
+        more = "\n..." if len(lines) > 70 else ""
+        fig.text(0.02, 0.98, "\n".join(lines[:70]) + more, va="top", family="serif", fontsize=8.5)
+        fig.show()
 
     def _build_side_panel(self):
         x = 0.775

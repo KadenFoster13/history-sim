@@ -10,6 +10,7 @@
     python -m histsim bench --world 31 --until 10001     time a run, system by system
 """
 import argparse
+import sys
 import os
 import time
 
@@ -197,6 +198,25 @@ def cmd_score(args):
         print(f"map: {args.map}")
 
 
+def cmd_chronicle(args):
+    """A written history of a saved run (see analysis/chronicle.py)."""
+    from .analysis.chronicle import chronicle_text
+    run = RunReader(args.run)
+    world = load_world(run.meta["world_seed"], run.meta["world_width"])
+    start = args.start + 9_999 if args.start is not None and args.start > 0 else (
+        args.start + 10_000 if args.start is not None else None)
+    end = args.end + 9_999 if args.end is not None and args.end > 0 else (
+        args.end + 10_000 if args.end is not None else None)
+    text = chronicle_text(run, world, start=start, end=end, region=args.region, state=args.state, people=args.people)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"chronicle: {args.out} ({len(text.split()):,} words)")
+    else:
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(text)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="histsim", description="History simulator for worldgen worlds")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -268,6 +288,16 @@ def main(argv=None):
     score_p.add_argument("--timeline", action="store_true",
                          help="instead: sim/HYDE by region at 5000 BCE ... 1300 CE (HYDE files present)")
     score_p.set_defaults(func=cmd_score)
+
+    chron = sub.add_parser("chronicle", help="write a history of a saved run (Markdown)")
+    chron.add_argument("run")
+    chron.add_argument("--from", dest="start", type=int, help="first real year (negative = BCE)")
+    chron.add_argument("--to", dest="end", type=int, help="last real year (negative = BCE)")
+    chron.add_argument("--region", help="only regions whose name contains this (e.g. 'north of')")
+    chron.add_argument("--state", help="the history of one state instead (part of its name)")
+    chron.add_argument("--people", help="the history of one people instead (its name)")
+    chron.add_argument("--out", help="write to this file instead of the screen")
+    chron.set_defaults(func=cmd_chronicle)
 
     info = sub.add_parser("info", help="summarise a saved run")
     info.add_argument("run")
