@@ -33,8 +33,11 @@ Breakup     distant regions, especially of other cultures, may rebel and become
             governing itself.
 Kinds       chiefdom (small, ~100 km reach, raids more than conquers, dissolves back into
             villages within a few generations unless it grows into a kingdom), city-state
-            (a single city and its fields), kingdom, empire (millions of people or many
-            peoples); named in the rulers' language.
+            (a single city and its fields), kingdom (essentially one people's land), empire
+            (a realm of 1.5M+ people ruled through officials over peoples or lands not its
+            own: other peoples, other language families, or several vassals); named in the
+            rulers' language. Who rules it (monarchy, republic, ...) is its government
+            (systems/government.py); its title follows both.
 Arms        a state fights with what its capital's people know: copper, bronze or iron
             weapons, chariots, professional armies; walls defend its towns, siegecraft
             breaches its enemies'.
@@ -54,6 +57,7 @@ from ..core.rng import draws_at, hits
 from ..core.simulation import System
 from .geo import (DIRECTIONS4, ShelfSource, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
                   great_circle_km, land_now)
+from .government import title_of
 from .population import FARMING, FORAGING, HERDING, TRAVEL, _by_biome
 
 TITLES = {"chiefdom": "Chiefdom of {}", "city-state": "City of {}", "kingdom": "Kingdom of {}",
@@ -175,14 +179,6 @@ def _surrounded_kernel(own, owner, nbr, count):
             if own[nbr[k, i]] == o:
                 c += 1
         count[i] = c
-
-
-def empire_bar(cfg, world_people):
-    """People a state needs to count as an empire. An empire is big for its time: the
-    biggest states grew as the world filled, though more slowly than its people (Akkad
-    ruled perhaps a million of some 30 million, Rome some 50 million of 250 million), so
-    the bar rises with world population to a power below 1."""
-    return cfg.empire_people * (max(world_people, 1.0) / cfg.empire_world) ** cfg.empire_growth
 
 
 class States(System):
@@ -494,6 +490,12 @@ class States(System):
                 (naming.trait_of("centralised", self.ruler_culture[:n]) - 0.5) * 2, 0, 1)
         if rulers is not None:
             floor = floor + cfg.floor_admin * np.clip(rulers.factor("administration", ids, 1.0) - 1, 0, 1)
+        gov = state.tables.get("government")
+        if gov is not None:   # bound kings rule steadier; priests hold a faithful realm; leagues drift
+            same = religion.state_same if religion is not None and len(religion.state_same) >= n else np.zeros(n)
+            g_loss, g_floor = gov.cohesion_terms(n, same)
+            loss = loss * g_loss
+            floor = floor + g_floor
         floor = np.where(self.chief[:n], 0.0, np.clip(floor, 0, cfg.floor_max))
         floor = floor / overextension          # beyond what its institutions hold, the floor sinks
         da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * (a - floor))
@@ -1026,6 +1028,9 @@ class States(System):
         self.cohesion[winner] = min(1.0, self.cohesion[winner] + cfg.win_cohesion)
         self.drive[winner] = min(1.0, self.drive[winner] + cfg.win_drive)
         self.cohesion[loser] = max(0.02, self.cohesion[loser] - cfg.win_cohesion)
+        gov = state.tables.get("government")
+        if gov is not None:
+            gov.crisis(int(loser), 1.0)
         if share >= cfg.peace_crush or war.get("capital_fell"):
             whole = self.people[winner] + self.people[loser] if max(winner, loser) < len(self.people) else 1e18
             if whole <= self.hold[winner] * cfg.peace_annex_hold and self.overlord[winner] == 0:
@@ -1087,6 +1092,10 @@ class States(System):
         walls = self.knows["walls"][own] if len(self.knows["walls"]) else 0
         works = (cfg.town_defence * town + cfg.capital_defence * capitals) * (1 + cfg.walls_defence * walls)
         base_defence = self.defence
+        gov = state.tables.get("government")
+        if gov is not None and cfg.gov_confed_defence > 0:   # a league's people fight hard at home
+            bonus = gov.by_state([0, 0, 0, 0, 0, 0, cfg.gov_confed_defence], len(records)).astype(np.float32)
+            base_defence = (base_defence + bonus[own]).astype(np.float32)
         siege = self.knows["siegecraft"]
         open_defence = self.hill_defence
         # For each cell next to an enemy at war with its state: the chance each attacker
@@ -1179,6 +1188,9 @@ class States(System):
         self._rec_version += 1
         lose["capital_name"] = self._place_name(state, cell) or lose["capital_name"]
         self.cohesion[loser] = max(0.02, self.cohesion[loser] - 0.15)
+        gov = state.tables.get("government")
+        if gov is not None:
+            gov.crisis(int(loser), 1.0)
         rulers = state.tables.get("rulers_system")
         if rulers is not None:
             rulers.capital_falls(state, self, loser)
@@ -1272,6 +1284,9 @@ class States(System):
                 temper *= 1 + cfg.trait_martial_war * (float(naming.trait_of("martial", [self.ruler_culture[sid]])[0]) - 0.5) * 2
             if self.chief[sid] if sid < len(self.chief) else False:
                 temper *= cfg.chiefdom_war
+            gov = state.tables.get("government")
+            if gov is not None:      # councils, citizens and leagues are slower to war
+                temper *= float(gov.restraint([sid])[0])
             rulers = state.tables.get("rulers_system")
             sit = Situation(id=sid, year=year, power=float(self.power[sid]), cohesion=float(self.cohesion[sid]),
                             aggression=temper, wars=wars_of.get(sid, 0),
@@ -1465,13 +1480,20 @@ class States(System):
             match = cult == self.ruler_culture[own]
             ruled_by_own = np.bincount(own.ravel(), weights=(state.cells["population"] * match).ravel(),
                                        minlength=n)
+        # Whom each state rules: other peoples (each 10%+ of its people), other language
+        # families, vassals and realms in union.
+        others, fams = self._peoples_ruled(state, n)
+        subjects = np.bincount(self.overlord[1:n], minlength=n)[:n] if n > 1 else np.zeros(n, np.int64)
+        realm = self.people[:n].copy()
+        vs = np.flatnonzero(self.overlord[:n] > 0)
+        if len(vs):
+            np.add.at(realm, self.overlord[vs], self.people[vs])
         size = state.cells.get("settlement")
         # Each state's biggest town: where power sits (a chiefdom's first seat may be a
         # village while a city grows elsewhere in its land, as on the Mesopotamian plain).
         biggest = np.zeros(n)
         if size is not None:
             np.maximum.at(biggest, state.cells["state"].ravel(), size.ravel().astype(np.float64))
-        empire = empire_bar(cfg, self._world_people)
         for sid in range(1, n):
             rec = records[sid]
             if rec is None or rec["ended"] is not None:
@@ -1487,9 +1509,16 @@ class States(System):
             kind = rec["kind"]
             # Promotions at the thresholds; demotions only well below them (no flickering).
             officials = self.knows["bureaucracy"][sid] > 0 if sid < len(self.knows["bureaucracy"]) else False
-            if officials and (people >= empire or (people >= empire * cfg.empire_mixed and own_share < 0.5)):
-                kind = "empire"   # an empire rules through officials, not just many people
-            elif kind == "empire" and people >= empire * cfg.empire_keep:
+            # An empire rules others (other peoples or families, or many vassals), is big and
+            # rules through officials; a big realm of one people stays a kingdom.
+            # (Peoples here are fine-grained, near dialects: a kingdom of one language holds
+            # several; ruling mostly others, another family or many vassals is what counts.)
+            rules = ((own_share < cfg.empire_own_share and others[sid] >= cfg.empire_peoples) or fams[sid] >= 2
+                     or subjects[sid] >= cfg.empire_subjects)
+            still = own_share < cfg.empire_keep_share or fams[sid] >= 2 or subjects[sid] >= 1
+            if officials and realm[sid] >= cfg.empire_min_people and rules:
+                kind = "empire"
+            elif kind == "empire" and realm[sid] >= cfg.empire_min_people * cfg.empire_keep and still:
                 pass
             elif people >= cfg.kingdom_people and (cap_size >= cfg.kingdom_capital_min
                                                     or people >= 2 * cfg.kingdom_people):
@@ -1504,6 +1533,33 @@ class States(System):
                 self._new_kind(state, sid, kind)
         self._largest_event(state)
 
+    def _peoples_ruled(self, state, n):
+        """By state: how many other peoples (cultures) and language families each make up at
+        least empire_people_share of its people."""
+        others, fams = np.zeros(n, np.int64), np.zeros(n, np.int64)
+        cult = state.cells.get("culture")
+        if cult is None or n <= 1:
+            return others, fams
+        cfg = state.config
+        own = state.cells["state"].ravel()
+        c = cult.ravel()
+        pop = state.cells["population"].ravel()
+        sel = (own > 0) & (pop > 0)
+        families = self._family_lookup(state)
+        nc = max(int(c.max()) + 1, len(families))
+        for codes, ruler_code, out, distinct in ((c, self.ruler_culture, others, True),
+                                                 (families[np.minimum(c, len(families) - 1)],
+                                                  families[np.minimum(self.ruler_culture, len(families) - 1)], fams, False)):
+            key = own[sel].astype(np.int64) * nc + codes[sel]
+            keys, inv = np.unique(key, return_inverse=True)
+            w = np.bincount(inv, weights=pop[sel])
+            s_of, k_of = keys // nc, keys % nc
+            ok = (s_of < n) & (w >= cfg.empire_people_share * np.maximum(self.people[np.minimum(s_of, n - 1)], 1e-9))
+            if distinct:
+                ok &= k_of != ruler_code[np.minimum(s_of, len(ruler_code) - 1)]
+            np.add.at(out, s_of[ok], 1)
+        return others, fams
+
     def _new_kind(self, state, sid, kind):
         rec = state.tables["states"][sid]
         old = rec["title"]
@@ -1513,7 +1569,7 @@ class States(System):
             rec["empire_to"] = state.year
         rec["kind"] = kind
         self._rec_version += 1
-        rec["title"] = TITLES[kind].format(rec["name"])
+        self.retitle(state, sid)
         rec.setdefault("kinds", []).append([state.year, kind])
         if kind == "kingdom" and not self._first_kingdom:
             self._first_kingdom = True
@@ -1524,6 +1580,13 @@ class States(System):
             self._first_empire = True
             state.event("state", f"The {old} becomes the {rec['title']},{first} ruling "
                                  f"{_people(self.people[sid])}.", state_id=sid)
+
+    def retitle(self, state, sid):
+        """A state's title from its kind and government (systems/government.py)."""
+        rec = state.tables["states"][sid]
+        gov = state.tables.get("government")
+        herd = bool(gov.herders[sid]) if gov is not None and sid < len(gov.herders) else False
+        rec["title"] = title_of(rec["kind"], rec.get("government"), rec["name"], herd)
 
     def _largest_event(self, state):
         alive = list(self.alive_ids())
@@ -1678,7 +1741,8 @@ class States(System):
                     break
                 if pop[part].sum() >= 2 * cfg.kingdom_people:
                     rec = records[new]
-                    rec["kind"], rec["title"] = "kingdom", TITLES["kingdom"].format(rec["name"])
+                    rec["kind"] = "kingdom"
+                    self.retitle(state, new)
                     rec["kinds"] = [[state.year, "kingdom"]]
                     self._rec_version += 1
                 pair = (min(sid, new), max(sid, new))
@@ -1711,6 +1775,9 @@ class States(System):
                                                     cfg.foreign_gap))
         sep = (np.where(np.isfinite(dist), dist, 1e6) / np.maximum(reach, 1) + gap) * (1.5 - self.cohesion[own])
         sep = sep - cfg.law_loyalty * self.knows["law"][own]          # written law: fewer revolts
+        gov = state.tables.get("government")
+        if gov is not None:                                            # a league's members leave readily
+            sep = sep * gov.by_state([1, 1, 1, 1, 1, 1, cfg.gov_confed_secede], len(records))[own]
         # (never so small that the new state counts as a statelet, on coarse maps too)
         min_rebel = max(cells_for(cfg.min_rebel_cells, self.scale), cells_for(2, self.scale) + 1)
         restless = (own > 0) & (sep > cfg.secession_threshold) & (self.cell_count[own] >= min_rebel * 2)
@@ -1745,7 +1812,8 @@ class States(System):
                 return
             if pop[cells].sum() >= 2 * cfg.kingdom_people:    # a big province breaks away as a kingdom
                 rec = records[new]
-                rec["kind"], rec["title"] = "kingdom", TITLES["kingdom"].format(rec["name"])
+                rec["kind"] = "kingdom"
+                self.retitle(state, new)
                 rec["kinds"] = [[state.year, "kingdom"]]
                 self._rec_version += 1
             pair = (min(sid, new), max(sid, new))

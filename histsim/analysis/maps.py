@@ -8,7 +8,8 @@ from ..record.reader import RunReader
 
 # forage (gold), herd (orange), farm (crimson: stands out on green land)
 MODE_COLOURS = {1: (0.95, 0.80, 0.35), 2: (0.85, 0.45, 0.15), 3: (0.78, 0.12, 0.40)}
-MAP_KINDS = ("people", "density", "cultures", "families", "states", "technology", "trade", "faiths", "traits", "arrival")
+MAP_KINDS = ("people", "density", "cultures", "families", "states", "governments", "technology", "trade", "faiths",
+             "traits", "arrival")
 WAR_RED = np.array([0.85, 0.08, 0.08])
 BACKGROUNDS = ("terrain", "biomes", "white")    # what maps are drawn over
 TOWN_MIN = 2000
@@ -213,6 +214,46 @@ def state_map(world, layers, tables=None, background="terrain", year=None):
     return img
 
 
+# Government map: each state by who rules it.
+GOVERNMENT_COLOURS = {"chieftainship": (0.70, 0.68, 0.62), "monarchy": (0.80, 0.22, 0.18),
+                      "limited monarchy": (0.93, 0.55, 0.20), "republic": (0.20, 0.45, 0.85),
+                      "merchant republic": (0.10, 0.70, 0.70), "theocracy": (0.55, 0.25, 0.70),
+                      "confederation": (0.50, 0.65, 0.20)}
+
+
+def government_at(rec, year):
+    """A state's government in `year` (None before it had one)."""
+    out = None
+    for y, g in rec.get("governments") or []:
+        if year is None or y <= year:
+            out = g
+    return out
+
+
+def government_map(world, layers, tables=None, background="terrain", year=None):
+    """States coloured by their government (monarchies red, limited monarchies orange,
+    republics blue, merchant republics teal, theocracies purple, confederations green,
+    chiefdoms grey), with their borders."""
+    img = base_map(world, background)
+    own = layers.get("state")
+    if own is None or not tables or not tables.get("states"):
+        return img
+    states = tables["states"]
+    colours = np.full((len(states), 3), 0.6)
+    for st in states:
+        if st is not None:
+            g = government_at(st, year) or ("chieftainship" if kind_at(st, year) == "chiefdom" else "monarchy")
+            colours[st["id"]] = GOVERNMENT_COLOURS.get(g, (0.6, 0.6, 0.6))
+    here = own > 0
+    img[here] = colours[own[here]] * 0.8 + img[here] * 0.2
+    from worldgen.generator import shift
+    border = np.zeros(own.shape, bool)
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+        border |= (shift(own, dy, dx) != own) & here
+    img[border] *= 0.55
+    return img
+
+
 # Technology map: the metal age of each place (stone, copper, bronze, iron); people who
 # know no technology at all are left plain, places that write are hatched.
 AGE_COLOURS = {0: (0.88, 0.82, 0.62), 1: (0.80, 0.45, 0.22), 2: (0.88, 0.66, 0.16), 3: (0.36, 0.44, 0.60)}
@@ -373,7 +414,7 @@ def plot_maps(run_dir, years=None, kind="people", out=None, world=None, dark=Non
         span = run.last_year - run.first_year
         years = [run.first_year + round(span * f / 5 / 100) * 100 for f in range(6)]
     draw = {"people": people_map, "density": density_map, "cultures": culture_map,
-            "families": family_map, "states": state_map, "technology": technology_map,
+            "families": family_map, "states": state_map, "governments": government_map, "technology": technology_map,
             "trade": trade_map, "faiths": faith_map, "traits": trait_map, "arrival": arrival_map}[kind]
     tables = run.tables()
     cols = 2

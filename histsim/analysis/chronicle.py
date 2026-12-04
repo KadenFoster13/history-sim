@@ -444,6 +444,12 @@ class Chronicle:
         kinds = s.get("kinds", [])
         if len(kinds) > 1:
             intro += " It became " + _join([f"{'an' if k[0] in 'aeiou' else 'a'} {k} in {self.when(y)}" for y, k in kinds[1:]]) + "."
+        govs = [g for g in s.get("governments", []) if g[1] != "chieftainship"]
+        if govs:
+            first = govs[0][1]
+            intro += f" It was {'an' if first[0] in 'aeiou' else 'a'} {first}" + (
+                "; later " + _join([f"{'an' if g[0] in 'aeiou' else 'a'} {g} from {self.when(y)}" for y, g in govs[1:]])
+                if len(govs) > 1 else "") + "."
         intro += f" At its height, in {self.when(s['peak_year'])}, it ruled {_people(s['peak_people'])} people."
         if ended:
             intro += f" It ended in {ended}: {s.get('fate') or 'its people went their own ways'}."
@@ -453,7 +459,15 @@ class Chronicle:
         if rulers:
             lines += ["## Rulers", ""]
             current = None
+            chosen = 0
             for r in rulers:
+                if r.get("office") and not r.get("epithet"):   # magistrates and priests: only the notable
+                    chosen += 1
+                    current = None
+                    continue
+                if chosen:
+                    lines.append(f"- ({chosen} magistrates or priest-rulers)")
+                    chosen = 0
                 h = houses[r["dynasty"]] if r["dynasty"] < len(houses) else None
                 if h and r["dynasty"] != current:
                     current = r["dynasty"]
@@ -461,8 +475,12 @@ class Chronicle:
                         f"*The house of {h['name']} ({h['reason']}, {self.when(h['founded'])}).*", ""]
                 end = self.when(r["to"]) if r["to"] is not None else "on"
                 how = {"died": "", "overthrown": ", overthrown", "capital": ", fell with the capital",
-                       "the state ended": ""}.get(r.get("end") or "", "")
+                       "the state ended": "", "term": "", "deposed": ", deposed"}.get(r.get("end") or "", "")
+                if r.get("office"):
+                    how = f" ({r['office']}){how}"
                 lines.append(f"- {r['name']}, {self.when(r['from'])} to {end}{how}")
+            if chosen:
+                lines.append(f"- ({chosen} magistrates or priest-rulers)")
             lines.append("")
         wars = [w for w in (self.tables.get("wars") or []) if w and (sid in w["attackers"] or sid in w["defenders"])]
         if wars:

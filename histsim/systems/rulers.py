@@ -29,12 +29,18 @@ two realms under one ruler (Castile and Aragon, Poland and Lithuania, the Kalmar
 inheriting realm leads; the union holds while that house keeps its throne, and like a vassal
 the junior realm may in time be merged into it or break away.
 
+Governments (systems/government.py) shape all this: bound kings' and elected magistrates'
+values count for less; republics elect magistrates for short terms and theocracies choose
+priest-rulers, neither founding houses, marrying or inheriting thrones; an overthrow in a
+republic is faction strife.
+
 States read these values from `state.tables["rulers"]` (systems/states.py, agents/ai.py).
 Tables (saved): `rulers`, `dynasties`, `generals`.
 """
 import numpy as np
 
 from ..core.simulation import System
+from .government import HOUSES, LIMITED, MONARCHY, REPUBLICS, THEOCRACY
 
 NAMED_KINDS = ("city-state", "kingdom", "empire")
 EPITHETS = {"administration": "the Lawgiver", "martial": "the Conqueror", "diplomacy": "the Wise",
@@ -59,6 +65,7 @@ class Rulers(System):
         state.saved_tables.update({"rulers", "dynasties", "generals", "marriages"})
         self._married = {}                          # (house, house) -> year of the latest marriage
         state.tables["rulers_system"] = self
+        self.gov = None
         self.cfg = cfg
         n = 1
         self.values = np.full((n, 4), 0.5)          # by state: administration, martial, diplomacy, ambition
@@ -79,13 +86,15 @@ class Rulers(System):
         col = ("administration", "martial", "diplomacy", "ambition").index(which)
         sids = np.asarray(sids)
         v = np.where(sids < len(self.values), self.values[np.minimum(sids, len(self.values) - 1), col], 0.5)
-        return 1 + strength * (v - 0.5) * 2
+        w = self.gov.ruler_weight(sids) if self.gov is not None else 1.0
+        return 1 + strength * w * (v - 0.5) * 2
 
     def temper(self, sid):
         """The state's temper from its ruler's ambition: the same spread as the random draw
         it replaces (lognormal, sigma 0.45)."""
         a = self.values[sid, 3] if sid < len(self.values) else 0.5
-        return float(np.exp(0.45 * (a - 0.5) / 0.18))
+        w = float(self.gov.ruler_weight([sid])[0]) if self.gov is not None else 1.0
+        return float(np.exp(0.45 * w * (a - 0.5) / 0.18))
 
     # --------------------------------------------------------------- draws
     def _draw(self, parent=None):
@@ -125,6 +134,7 @@ class Rulers(System):
     # ----------------------------------------------------------------- step
     def step(self, state):
         self.cfg = cfg = state.config
+        self.gov = state.tables.get("government")
         polity = state.tables.get("polity")
         if polity is None:
             return
@@ -149,8 +159,14 @@ class Rulers(System):
         coup = cfg.ruler_overthrow * (1 - coh) ** 2 * self.factor("administration", alive, -0.5)
         dies = self.rng.random(len(alive)) < 1 - np.exp(-mort * dt)
         falls = ~dies & (self.rng.random(len(alive)) < 1 - np.exp(-coup * dt))
-        for k in np.flatnonzero(dies | falls):
-            self._end_reign(state, polity, int(alive[k]), "overthrown" if falls[k] else "died")
+        # Republics' magistrates serve short terms.
+        term = np.zeros(len(alive), bool)
+        if self.gov is not None:
+            rep = np.isin(self.gov.forms(alive), REPUBLICS)
+            term = rep & ~dies & ~falls & (self.rng.random(len(alive)) < 1 - np.exp(-dt / cfg.gov_term_years))
+        for k in np.flatnonzero(dies | falls | term):
+            self._end_reign(state, polity, int(alive[k]),
+                            "overthrown" if falls[k] else ("term" if term[k] else "died"))
         # Named rulers for states that became more than chiefdoms.
         for sid in alive:
             if self.ruler[sid] == 0 and records[sid]["kind"] in NAMED_KINDS:
@@ -214,6 +230,11 @@ class Rulers(System):
             if prev["epithet"]:
                 prev["name"] = f"{prev['name']} {prev['epithet']}"
         who = prev["name"] if prev else None
+        if how == "overthrown" and self.gov is not None:
+            self.gov.crisis(sid, 0.5)
+        if self.gov is not None and not self.gov.is_(sid, *HOUSES):
+            self._successor(state, polity, sid, how, who, notable)
+            return
         if how in ("overthrown", "capital") and self.rng.random() >= self.cfg.coup_new_house:
             # A kinsman takes over: the house keeps the throne.
             self._heir(state, polity, sid)
@@ -247,6 +268,8 @@ class Rulers(System):
         crisis_p = cfg.crisis_chance * (1.5 - coh) * self.factor("administration", [sid], -cfg.ruler_admin)[0]
         if self.rng.random() < min(crisis_p, 1.0):
             polity.cohesion[sid] = max(0.02, polity.cohesion[sid] - cfg.crisis_cohesion)
+            if self.gov is not None:
+                self.gov.crisis(sid, 1.0)
             if self.rng.random() < cfg.crisis_new_house:
                 self._new_house(state, polity, sid, reason="won a war of succession")
             else:
@@ -261,6 +284,47 @@ class Rulers(System):
         else:
             self._heir(state, polity, sid)
 
+    # ------------------------------------------- republics and theocracies
+    def _successor(self, state, polity, sid, how, who, notable):
+        """A new magistrate (republics) or priest-ruler (theocracies): chosen, not born to it."""
+        cfg = self.cfg
+        self.values[sid] = self._draw()
+        self._lean(state, polity, sid)
+        self.age[sid] = self.rng.uniform(*cfg.magistrate_age)
+        self.since[sid] = state.year
+        self.ruler[sid] = 0
+        self.start_people[sid] = polity.people[sid] if sid < len(polity.people) else 0.0
+        rec = polity.records[sid]
+        if rec["kind"] in NAMED_KINDS:
+            self._name_ruler(state, polity, sid)
+        if how == "overthrown":     # faction strife, not a war of succession
+            polity.cohesion[sid] = max(0.02, polity.cohesion[sid] - cfg.gov_strife_cohesion)
+            if notable and who:
+                state.event("ruler", f"Faction strife in the {rec['title']}: {who} is driven out and "
+                                     f"{self._current_name(sid)} takes the lead.", state_id=int(sid),
+                            ruler=int(self.ruler[sid]))
+
+    def government_changes(self, state, polity, sid, old, new, why):
+        """Called by systems/government.py when a state's government changes."""
+        self._grow(len(polity.records))
+        if (old in HOUSES) == (new in HOUSES):
+            return
+        r = int(self.ruler[sid])
+        if r and self.records[r]["to"] is None:
+            self.records[r]["to"] = state.year
+            self.records[r]["end"] = "deposed"
+        if new in HOUSES:          # a strongman, warlord or war leader founds a house
+            self._new_house(state, polity, sid, reason=why or "took the throne")
+            return
+        h = int(self.house[sid])
+        if h and self.houses[h]["ended"] is None:
+            self.houses[h]["ended"] = state.year
+        if h and hasattr(polity, "end_unions"):
+            polity.end_unions(state, sid)
+        self.house[sid] = 0
+        polity.records[sid]["dynasty"] = 0
+        self._successor(state, polity, sid, "new", None, False)
+
     # ---------------------------------------------------------- marriages
     def _marriages(self, state, polity):
         """Allied ruling houses marry now and then."""
@@ -268,6 +332,8 @@ class Rulers(System):
         p = 1 - np.exp(-cfg.marriage_rate * self.every)
         for (a, b), until in list(polity.alliances.items()):
             if until <= state.year or max(a, b) >= len(self.house):
+                continue
+            if self.gov is not None and not (self.gov.is_(a, MONARCHY, LIMITED) and self.gov.is_(b, MONARCHY, LIMITED)):
                 continue
             if polity.records[a]["kind"] not in NAMED_KINDS or polity.records[b]["kind"] not in NAMED_KINDS:
                 continue                                     # chiefs' marriages are not recorded
@@ -301,6 +367,8 @@ class Rulers(System):
         cfg = self.cfg
         h = int(self.house[sid])
         if not h or polity.records[sid]["kind"] not in NAMED_KINDS or self.rng.random() >= cfg.union_chance:
+            return False
+        if self.gov is not None and not self.gov.is_(sid, MONARCHY, LIMITED):
             return False
         claims = []
         for (x, y), year in self._married.items():
@@ -340,6 +408,8 @@ class Rulers(System):
     def capital_falls(self, state, polity, sid):
         """Called by the states system: a fallen capital may take its ruler with it."""
         self.cfg = state.config
+        if self.gov is not None:
+            self.gov.crisis(sid, 0.5)
         if sid < len(self.values) and self.rng.random() < self.cfg.capital_ruler_falls:
             self._end_reign(state, polity, sid, "capital")
 
@@ -391,16 +461,17 @@ class Rulers(System):
     def _name_ruler(self, state, polity, sid):
         lang = self._lang(state, polity, sid)
         used = self._names_used.setdefault(sid, {})
+        h = int(self.house[sid])
         # Houses reuse their names (Louis, Henry): an heir often takes one already borne.
-        house_names = [r["base"] for r in self.records[1:] if r and r["dynasty"] == self.house[sid]][-6:]
+        house_names = [r["base"] for r in self.records[1:] if r and r["dynasty"] == h][-6:] if h else []
         if house_names and self.rng.random() < self.cfg.name_reuse:
             base = house_names[int(self.rng.integers(len(house_names)))]
         else:
             base = self._person(lang) if lang is not None else f"Ruler {len(self.records)}"
-        used[base] = used.get(base, 0) + 1
-        roman = _roman(used[base])
-        name = f"{base} {roman}" if used[base] > 1 else base
-        if used[base] == 2:   # the first of the name becomes "I" in hindsight
+        if h:
+            used[base] = used.get(base, 0) + 1
+        name = f"{base} {_roman(used[base])}" if h and used[base] > 1 else base
+        if h and used[base] == 2:   # the first of the name becomes "I" in hindsight
             for r in self.records[1:]:
                 if r and r["state"] == sid and r["base"] == base and r["name"] == base:
                     r["name"] = f"{base} I"
@@ -411,8 +482,11 @@ class Rulers(System):
                              "from": int(state.year), "to": None, "end": None, "epithet": None,
                              "administration": round(float(v[0]), 2), "martial": round(float(v[1]), 2),
                              "diplomacy": round(float(v[2]), 2), "ambition": round(float(v[3]), 2)})
+        if not h and self.gov is not None:
+            self.records[-1]["office"] = "high priest" if self.gov.is_(sid, THEOCRACY) else "magistrate"
         self.ruler[sid] = rid
-        self.houses[self.house[sid]]["rulers"] += 1
+        if h:
+            self.houses[h]["rulers"] += 1
         polity.records[sid]["ruler"] = rid
 
     def _current_name(self, sid):

@@ -258,10 +258,13 @@ class Religion(System):
         rounds = rounds_for(self.scale)
         dt = self.every / rounds
         rmult = self._receptive(state)
+        gov = state.tables.get("government")
+        theo = (gov.forms(own) == 5) if gov is not None else np.zeros(faith.shape, bool)
         for _ in range(rounds):
             k = self.kind[faith]
             backed = (sf == faith) & (faith > 0)
-            strength = dens * kindw[k] * self.zeal[faith] * np.where(backed, 1 + cfg.faith_backing, 1.0)
+            strength = dens * kindw[k] * self.zeal[faith] * np.where(backed, 1 + cfg.faith_backing, 1.0) \
+                * np.where(backed & theo, 1 + cfg.gov_theo_backing, 1.0)
             best_f, best_s, _ = _strongest_neighbour(faith, strength, people, different=True)
             chance = np.zeros(faith.shape)
             _spread_kernel(faith.ravel(), best_f.ravel(), best_s.ravel(), dens.ravel(), k.ravel(),
@@ -285,6 +288,10 @@ class Religion(System):
         pious = naming.trait_cells(state, "pious")
         open_ = naming.trait_cells(state, "open")
         out = (1 - cfg.trait_pious_hold * (pious - 0.5) * 2) * (1 + cfg.trait_open_faith * (open_ - 0.5) * 2)
+        gov = state.tables.get("government")
+        if gov is not None and "state" in state.cells:     # a priestly realm's people hold their faith
+            theo = (gov.forms(state.cells["state"]) == 5).reshape(np.shape(out))
+            out = np.where(theo, out * (1 - cfg.gov_theo_hold), out)
         return np.ascontiguousarray(out, np.float32).ravel()
 
     def _trade(self, state):

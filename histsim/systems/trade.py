@@ -150,6 +150,10 @@ class Trade(System):
         if naming is not None and hasattr(naming, "trait_of"):   # merchant peoples trade more
             merc = naming.trait_of("mercantile", state.cells["culture"].ravel()[towns])
             people = people * np.sqrt(1 + cfg.trait_mercantile * (merc - 0.5) * 2)
+        gov = state.tables.get("government")
+        if gov is not None:                                       # merchant republics trade more
+            people = people * np.where(gov.forms(state.cells["state"].ravel()[towns]) == 4,
+                                       1 + cfg.gov_merchant_trade, 1.0)
         d = np.maximum(tdist, cfg.trade_near) / 100.0
         flow = np.where(np.isfinite(tdist), people[:, None] * people[None, :] / d ** 2, 0.0)
         np.fill_diagonal(flow, 0.0)

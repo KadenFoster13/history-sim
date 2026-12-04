@@ -37,9 +37,14 @@ class RulerTests(unittest.TestCase):
                 r = st.tables["rulers"][int(sys_.ruler[sid])]
                 self.assertEqual(r["state"], sid)
                 self.assertEqual(r["dynasty"], int(sys_.house[sid]))
+                if rec["government"] in ("republic", "merchant republic", "theocracy"):
+                    self.assertEqual(r["dynasty"], 0)           # chosen, not born to it
+                    self.assertTrue(r["office"])
 
     def test_values_act_as_factors(self):
         sys_ = SIM.state.tables["rulers_system"]
+        gov, sys_.gov = sys_.gov, None          # (governments weigh values; see GovernmentTests)
+        self.addCleanup(setattr, sys_, "gov", gov)
         sys_.values[1] = [0.9, 0.1, 0.5, 0.5]
         f = sys_.factor("administration", [1], 0.3)[0]
         self.assertAlmostEqual(f, 1 + 0.3 * 0.8)
@@ -67,6 +72,51 @@ class UnionTests(unittest.TestCase):
         polity.end_unions(st, senior)
         self.assertEqual(int(polity.overlord[junior]), 0)
         self.assertIn("marriages", st.tables)
+
+
+class GovernmentTests(unittest.TestCase):
+    def test_titles(self):
+        from histsim.systems.government import title_of
+        self.assertEqual(title_of("kingdom", "monarchy", "Ur"), "Kingdom of Ur")
+        self.assertEqual(title_of("kingdom", "limited monarchy", "Ur"), "Kingdom of Ur")
+        self.assertEqual(title_of("empire", "monarchy", "Ur"), "Ur Empire")
+        self.assertEqual(title_of("empire", "republic", "Ur"), "Ur Republic")
+        self.assertEqual(title_of("city-state", "merchant republic", "Ur"), "Republic of Ur")
+        self.assertEqual(title_of("city-state", "theocracy", "Ur"), "Temple-state of Ur")
+        self.assertEqual(title_of("kingdom", "confederation", "Ur"), "Ur Confederacy")
+        self.assertEqual(title_of("empire", "confederation", "Ur", herders=True), "Ur Horde")
+        self.assertEqual(title_of("chiefdom", None, "Ur"), "Chiefdom of Ur")
+
+    def test_every_state_has_a_form(self):
+        from histsim.systems.government import FORMS
+        st = SIM.state
+        polity = st.tables["polity"]
+        for sid in polity.alive_ids():
+            rec = polity.records[sid]
+            self.assertIn(rec["government"], FORMS)
+            self.assertEqual(rec["governments"][-1][1], rec["government"])
+            if rec["kind"] == "chiefdom":
+                self.assertIn(rec["government"], ("chieftainship", "confederation"))
+        self.assertIn("gov_monarchy", st.stats)
+
+    def test_a_king_falls_and_a_strongman_rises(self):
+        st = SIM.state
+        polity, gov, rulers = st.tables["polity"], st.tables["government"], st.tables["rulers_system"]
+        named = [s for s in polity.alive_ids() if polity.records[s]["kind"] != "chiefdom"
+                 and polity.records[s]["government"] in ("monarchy", "limited monarchy")]
+        self.assertTrue(named)
+        sid = named[0]
+        house = int(rulers.house[sid])
+        gov._set(st, polity, sid, "republic", why="the king is overthrown and a republic proclaimed")
+        self.assertEqual(int(rulers.house[sid]), 0)
+        self.assertIsNotNone(rulers.houses[house]["ended"])
+        self.assertTrue(polity.records[sid]["title"].startswith("Republic of")
+                        or polity.records[sid]["title"].endswith("Republic"))
+        self.assertEqual(rulers.records[int(rulers.ruler[sid])]["office"], "magistrate")
+        self.assertLess(rulers.factor("martial", [sid], 1.0)[0] - 1, abs(rulers.values[sid, 1] - 0.5) * 2 + 1e-9)
+        gov._set(st, polity, sid, "monarchy", why="a strongman makes himself ruler")
+        self.assertGreater(int(rulers.house[sid]), house)
+        self.assertEqual(polity.records[sid]["governments"][-1][1], "monarchy")
 
 
 if __name__ == "__main__":
