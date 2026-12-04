@@ -23,6 +23,12 @@ an epithet (the Great, the Conqueror, the Lawgiver, the Wise).
 In wars a great general now and then rises on one side and lifts its armies until the
 war ends.
 
+Allied houses marry (`marriages`); married houses are slower to fight each other. When a
+ruler dies with no heir, the throne may pass to a house it married into: a personal union,
+two realms under one ruler (Castile and Aragon, Poland and Lithuania, the Kalmar Union). The
+inheriting realm leads; the union holds while that house keeps its throne, and like a vassal
+the junior realm may in time be merged into it or break away.
+
 States read these values from `state.tables["rulers"]` (systems/states.py, agents/ai.py).
 Tables (saved): `rulers`, `dynasties`, `generals`.
 """
@@ -49,7 +55,9 @@ class Rulers(System):
         state.tables["rulers"] = self.records = [None]
         state.tables["dynasties"] = self.houses = [None]
         state.tables["generals"] = self.generals = []
-        state.saved_tables.update({"rulers", "dynasties", "generals"})
+        state.tables["marriages"] = self.marriages = []
+        state.saved_tables.update({"rulers", "dynasties", "generals", "marriages"})
+        self._married = {}                          # (house, house) -> year of the latest marriage
         state.tables["rulers_system"] = self
         self.cfg = cfg
         n = 1
@@ -150,6 +158,7 @@ class Rulers(System):
         # Temper follows the ruler.
         polity.aggression[alive] = [self.temper(int(s)) for s in alive]
         self._generals(state, polity, people)
+        self._marriages(state, polity)
         self._dynasty_stats(state)
 
     # ------------------------------------------------------------- reigns
@@ -163,6 +172,8 @@ class Rulers(System):
         old = self.house[sid]
         if old and self.houses[old]["ended"] is None:
             self.houses[old]["ended"] = state.year
+        if old and hasattr(polity, "end_unions"):    # a new house: unions it led come apart
+            polity.end_unions(state, sid)
         self.house[sid] = house
         self.house_since[sid] = state.year
         self.values[sid] = self._draw()
@@ -229,7 +240,10 @@ class Rulers(System):
                                      f"{self._current_name(sid)} succeeds.", state_id=int(sid),
                             ruler=int(self.ruler[sid]))
             return
-        # No direct heir: a relative, or a crisis.
+        # No direct heir: the throne may pass to a house this one married into (a personal
+        # union), else to a relative, or a crisis breaks out.
+        if self._union(state, polity, sid, who):
+            return
         crisis_p = cfg.crisis_chance * (1.5 - coh) * self.factor("administration", [sid], -cfg.ruler_admin)[0]
         if self.rng.random() < min(crisis_p, 1.0):
             polity.cohesion[sid] = max(0.02, polity.cohesion[sid] - cfg.crisis_cohesion)
@@ -246,6 +260,82 @@ class Rulers(System):
             self._new_house(state, polity, sid, reason="inherited through a daughter or a cousin")
         else:
             self._heir(state, polity, sid)
+
+    # ---------------------------------------------------------- marriages
+    def _marriages(self, state, polity):
+        """Allied ruling houses marry now and then."""
+        cfg = self.cfg
+        p = 1 - np.exp(-cfg.marriage_rate * self.every)
+        for (a, b), until in list(polity.alliances.items()):
+            if until <= state.year or max(a, b) >= len(self.house):
+                continue
+            if polity.records[a]["kind"] not in NAMED_KINDS or polity.records[b]["kind"] not in NAMED_KINDS:
+                continue                                     # chiefs' marriages are not recorded
+            ha, hb = int(self.house[a]), int(self.house[b])
+            if not ha or not hb or ha == hb or self.rng.random() >= p:
+                continue
+            key = (min(ha, hb), max(ha, hb))
+            if state.year - self._married.get(key, -10 ** 9) < cfg.marriage_years / 2:
+                continue
+            self._married[key] = state.year
+            self.marriages.append({"id": len(self.marriages), "year": state.year, "houses": [ha, hb],
+                                   "states": [int(a), int(b)]})
+            if polity._notable(a, b):
+                ra, rb = polity.records[a], polity.records[b]
+                state.event("ruler", f"The houses of {self.houses[ha]['name']} and {self.houses[hb]['name']} are joined "
+                                     f"by marriage: the {ra['title']} and the {rb['title']} draw closer.",
+                            state_id=int(a), other=int(b))
+
+    def married(self, a, b, year):
+        """Whether the houses now ruling states a and b married within marriage_years."""
+        if max(a, b) >= len(self.house):
+            return False
+        ha, hb = int(self.house[a]), int(self.house[b])
+        if not ha or not hb or ha == hb:
+            return False
+        y = self._married.get((min(ha, hb), max(ha, hb)))
+        return y is not None and year - y < self.cfg.marriage_years
+
+    def _union(self, state, polity, sid, who):
+        """With no heir in `sid`, a house it married into may inherit: a personal union."""
+        cfg = self.cfg
+        h = int(self.house[sid])
+        if not h or polity.records[sid]["kind"] not in NAMED_KINDS or self.rng.random() >= cfg.union_chance:
+            return False
+        claims = []
+        for (x, y), year in self._married.items():
+            if state.year - year >= cfg.marriage_years or h not in (x, y):
+                continue
+            other = y if x == h else x
+            for s in polity.alive_ids():
+                if (s != sid and s < len(self.house) and self.house[s] == other and polity.overlord[s] != sid
+                        and polity.records[s]["kind"] in NAMED_KINDS):
+                    claims.append(s)
+        if not claims:
+            return False
+        heir = max(claims, key=lambda s: polity.people[s] if s < len(polity.people) else 0)
+        top = int(polity.overlord[heir]) or heir
+        polity.union(state, sid, top)
+        rec = polity.records[sid]
+        self.house[sid] = self.house[heir]
+        self.values[sid] = self.values[heir]
+        self.age[sid] = self.age[heir]
+        self.since[sid] = state.year
+        r = int(self.ruler[heir])
+        self.ruler[sid] = 0
+        if rec["kind"] in NAMED_KINDS:
+            base = self.records[r]["base"] if r else None
+            self._name_ruler(state, polity, sid)
+            if r:   # the same person: the heir realm's ruler
+                new = self.records[int(self.ruler[sid])]
+                new["name"], new["base"], new["union"] = self.records[r]["name"], base, int(heir)
+        if polity._notable(sid, heir):
+            ruler = self.records[r]["name"] if r else "the ruler"
+            state.event("ruler", f"{who or 'The ruler'} of the {rec['title']} dies without an heir; the throne passes to "
+                                 f"{ruler} of the {polity.records[heir]['title']}, of the house of "
+                                 f"{self.houses[self.house[heir]]['name']}: the two realms now share one ruler.",
+                        state_id=int(sid), union=int(heir))
+        return True
 
     def capital_falls(self, state, polity, sid):
         """Called by the states system: a fallen capital may take its ruler with it."""

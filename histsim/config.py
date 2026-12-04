@@ -449,6 +449,10 @@ class SimConfig:
     crisis_cohesion: float = 0.2        # ... which costs this much cohesion
     crisis_new_house: float = 0.3       # ... and puts a new house on the throne this often
     coup_new_house: float = 0.5         # an overthrow or fallen capital puts a new house on the throne this often (else a kinsman)
+    marriage_rate: float = 0.02         # allied ruling houses marry at this yearly rate
+    marriage_years: float = 60.0        # a marriage ties two houses for this long (about two generations)
+    marriage_peace: float = 0.6         # war desire between married houses (x); alliances twice as likely
+    union_chance: float = 0.2           # a throne without an heir passes to a married house this often (a personal union)
     capital_ruler_falls: float = 0.5    # a ruler falls with the capital this often
     reign_drive: float = 0.5            # a new reign's drive to expand: at least this x ambition
     name_reuse: float = 0.6             # an heir takes a name already borne in the house this often

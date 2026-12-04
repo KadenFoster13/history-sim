@@ -946,6 +946,28 @@ class States(System):
             state.event("state", f"The {records[weak]['title']} {verb} the {records[top]['title']}, "
                                  f"paying tribute and sending levies.", state_id=int(top), vassal=int(weak))
 
+    def union(self, state, junior, senior):
+        """A personal union: `junior` comes under the ruler of `senior` (like a vassal, but by
+        inheritance; it lasts while `senior`'s house holds its throne)."""
+        records = state.tables["states"]
+        if records[junior]["ended"] is not None or records[senior]["ended"] is not None or junior == senior:
+            return
+        self.overlord[np.flatnonzero(self.overlord == junior)] = senior
+        self.overlord[junior] = senior
+        self.vassal_since[junior] = state.year
+        records[junior].setdefault("overlords", []).append([state.year, int(senior)])
+        records[junior].setdefault("unions", []).append([state.year, int(senior)])
+        for pair in [p for p in self.pair_war if junior in p and senior in p]:
+            self.pair_war.pop(pair, None)
+
+    def end_unions(self, state, senior):
+        """A new house in `senior`: the realms it held in personal union go their own ways."""
+        records = state.tables["states"]
+        for v in np.flatnonzero(self.overlord[:len(records)] == senior):
+            u = records[v].get("unions") or []
+            if u and u[-1][1] == senior:
+                self._free(state, int(v), "leaves its union with")
+
     def _free(self, state, v, why):
         records = state.tables["states"]
         top = int(self.overlord[v])
@@ -1237,6 +1259,7 @@ class States(System):
             left = came = np.zeros(n)
         religion = state.tables.get("religion")
         naming = state.tables.get("naming")
+        rulers = state.tables.get("rulers_system")
         for sid, nbs in neighbours.items():
             if sid < len(self.overlord) and self.overlord[sid]:
                 continue        # a vassal's wars are its overlord's
@@ -1266,7 +1289,8 @@ class States(System):
                     refugees=float(max(min(left[other], came[sid]), min(left[sid], came[other]))
                                    / max(min(self.people[sid], self.people[other]), 1.0)),
                     faith=religion.relation(sid, other) if religion is not None else 0,
-                    vassal=bool(other < len(self.overlord) and self.overlord[other] > 0)))
+                    vassal=bool(other < len(self.overlord) and self.overlord[other] > 0),
+                    married=bool(rulers is not None and rulers.married(sid, other, year))))
             for action, target in self.ai.decide(sit, cfg.decision_years):
                 pair = (min(sid, target), max(sid, target))
                 if action == "war" and pair not in self.pair_war:

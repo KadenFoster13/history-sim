@@ -29,6 +29,7 @@ class Neighbour:
     refugees: float = 0.0       # famine refugees between us lately, as a share of the smaller's people
     faith: int = 0              # 1 = one universal faith, -1 = differing organised faiths, 0 = neither
     vassal: bool = False        # they are already someone's vassal
+    married: bool = False       # our ruling houses married lately
 
 
 @dataclass
@@ -68,6 +69,7 @@ class StateAI:
                 desire += cfg.refugee_war * min(nb.refugees / cfg.refugee_war_share, 1.0)
                 desire *= s.aggression * (1.6 if nb.their_wars else 1.0) * (0.7 if nb.same_family else 1.0)
                 desire *= cfg.holy_war if nb.faith < 0 else (cfg.faith_peace if nb.faith > 0 else 1.0)
+                desire *= cfg.marriage_peace if nb.married else 1.0
                 desire *= min(1.0, nb.border / 4)          # a few border cells: little to gain
                 if desire > best_desire:
                     best, best_desire = nb, desire
@@ -89,7 +91,8 @@ class StateAI:
             if nb.threat > cfg.alliance_threat and not nb.at_war:
                 for friend in s.neighbours:
                     if (friend.id != nb.id and not friend.at_war and not friend.allied
-                            and friend.ratio > 0.3 and self.rng.random() < cfg.alliance_chance * s.diplomacy):
+                            and friend.ratio > 0.3
+                            and self.rng.random() < cfg.alliance_chance * s.diplomacy * (2 if friend.married else 1)):
                         actions.append(("ally", friend.id))
                         break
                 break

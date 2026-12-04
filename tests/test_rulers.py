@@ -54,5 +54,20 @@ class RulerTests(unittest.TestCase):
         self.assertTrue(0.55 < kids[:, 0].mean() < 0.9)        # above average, but regressing to 0.5
 
 
+class UnionTests(unittest.TestCase):
+    def test_a_personal_union_and_its_end(self):
+        st = SIM.state
+        polity = st.tables["polity"]
+        alive = [s for s in polity.alive_ids() if polity.overlord[s] == 0]
+        self.assertGreaterEqual(len(alive), 2)
+        senior, junior = alive[0], alive[1]
+        polity.union(st, junior, senior)
+        self.assertEqual(int(polity.overlord[junior]), senior)
+        self.assertEqual(polity.records[junior]["unions"][-1][1], senior)
+        polity.end_unions(st, senior)
+        self.assertEqual(int(polity.overlord[junior]), 0)
+        self.assertIn("marriages", st.tables)
+
+
 if __name__ == "__main__":
     unittest.main()
