@@ -316,7 +316,7 @@ class SimConfig:
     kingdom_people: float = 150_000.0   # people for a state to count as a kingdom
     kingdom_capital_min: float = 10_000.0  # ... with a capital city at least this big (or twice the people)
     empire_keep: float = 0.5            # an empire is one until it falls below this share of empire_min_people
-    empire_min_people: float = 2_500_000.0  # an empire rules at least this many (with its vassals),
+    empire_min_people: float = 1_500_000.0  # an empire rules at least this many (with its vassals),
     empire_own_share: float = 0.35      # ... and rules others: under this share of its own people
     empire_peoples: int = 2             #     and this many other peoples, each 10%+ of its people,
     empire_people_share: float = 0.1    #     (that share)
