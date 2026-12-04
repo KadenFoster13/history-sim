@@ -342,7 +342,8 @@ class SimConfig:
     gov_big_republic: float = 0.1       # ... (x this if more than a city-state)
     gov_first_theocracy: float = 0.03   # ... theocracy (x (2 pious)^3; an organised faith),
     gov_first_confed: float = 1.5       # ... confederation (mostly herders)
-    gov_limit_rate: float = 0.0004      # nobles bind the king (yearly; x crisis, weak ruler, trade, vassals; law + coinage)
+    gov_limit_rate: float = 0.001       # nobles bind the king (yearly; x crisis, weak ruler, trade, vassals; estates)
+    gov_official_limit: float = 0.4     # ... x this where rulers have examined officials
     gov_fall_rate: float = 0.0003       # a king falls to a republic (x crisis, open, mercantile)
     gov_city_fall: float = 3.0          # ... x this in a city-state
     gov_absolute_rate: float = 0.0005   # a strong king throws off the council

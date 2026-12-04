@@ -228,12 +228,15 @@ class Government(System):
             if f == MONARCHY and rec["kind"] in ("kingdom", "empire"):
                 # Nobles, towns or a council bind the king: after defeats, overthrows and
                 # weak kings, where law, money and towns give the great families a voice.
-                if knows("law") and knows("coinage") and knows("writing"):
+                # (Assemblies of estates are needed; rulers served by examined officials
+                # need their consent less: Stasavage, The Decline and Rise of Democracy.)
+                if knows("estates") and knows("writing"):
                     trade = self._trade_ratio(state, polity, sid)
                     # (great lords: vassals of the crown are the nobles who bind it)
                     lords = int((polity.overlord[:len(polity.records)] == sid).sum())
                     rate = (cfg.gov_limit_rate * (1 + crisis) * (1.5 - vals[0]) * (1.5 - t["centralised"])
-                            * min(trade, 3.0) * min(1 + lords, 4))
+                            * min(trade, 3.0) * min(1 + lords, 4)
+                            * (cfg.gov_official_limit if knows("examinations") else 1.0))
                     new = "limited monarchy"
                 # A king falls and a republic is proclaimed (rarely; in crisis, among open,
                 # mercantile peoples).

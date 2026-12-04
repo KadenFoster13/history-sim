@@ -360,7 +360,7 @@ class States(System):
         tech = state.cells.get("tech")
         keys = ("copper", "bronze", "iron", "chariot", "armies", "writing", "roads", "riding",
                 "bureaucracy", "law", "monuments", "walls", "siegecraft", "coinage", "provinces", "census",
-                "post", "examinations")
+                "post", "examinations", "estates")
         if tech is None or n == 0:
             return {k: np.zeros(n, np.float32) for k in keys}
         caps = self._lookups(n)[0]

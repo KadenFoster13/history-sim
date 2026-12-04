@@ -192,6 +192,12 @@ TECHS = (
     T("examinations", "examined officials", "choose officials by examination", "rule", ("bureaucracy", "law"),
       needs=("state",), finds=("kingdom",), rarity=20, crowd=1.0, earth=-130,
       effect="a state holds more people"),
+    # Assemblies of estates - nobles, clergy, towns - that grant the crown its taxes and
+    # bind it (the Cortes of Leon 1188, the English parliament, the Hungarian diets): the
+    # ground of limited monarchy (systems/government.py).
+    T("estates", "assemblies of estates", "summon assemblies of the estates to grant taxes", "rule",
+      ("law", "coinage"), needs=("kingdom", "towns"), finds=("kingdom",), rarity=15, crowd=1.0, earth=1188,
+      effect="nobles and towns can bind their king (limited monarchy)"),
 )
 
 # Years a technology's methods take to mature: nobody finds it until this long after
@@ -204,7 +210,7 @@ LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copp
        "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 1000, "wool": 3000,
        "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300,
        "raised_fields": 6000, "intercropping": 7000, "seagoing": 2000,
-       "provinces": 1600, "census": 2000, "post": 1400, "examinations": 2300}
+       "provinces": 1600, "census": 2000, "post": 1400, "examinations": 2300, "estates": 1400}
 TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}
