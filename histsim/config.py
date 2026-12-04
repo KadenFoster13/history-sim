@@ -46,7 +46,10 @@ class SimConfig:
     dairy_boost: float = 0.6            # herds and flocks feed (1 + this) where people milk them (dairying)
     dairy_mixed_herds: float = 0.6      # ... and mixed farmers who milk keep this share of what herders would feed (mixed_herds before)
     wool_boost: float = 0.1             # ... and (1 + this) more where sheep are bred for wool (cloth)
-    fish_density: float = 4.0           # people per km2 settled farmers add by fishing where worldgen's fish is 1 (coasts, lakes)
+    fish_density: float = 0.5           # people per km2 fishing feeds where worldgen's fish is 1 (coasts, lakes), whoever
+                                        # lives there: foragers and farmers alike (4.0 for farmers only before 0.21.3)
+    fish_intensive: float = 3.5         # ... and up to this many more for farmers as their farming intensifies (dense
+                                        # villages' nets, weirs, fishponds and fleets: Song China, Japan, the North Sea)
     summer_dry_from: float = 0.55       # winter-rain (Mediterranean) land from this share of the rain in the colder half
     summer_dry_full: float = 0.75       #   of the year (worldgen winter_rain) to fully at this: open to raiders like scrub
     summer_dry_rice: float = 0.8        # rice loses this share of its suitability where summers are dry (winter rain)

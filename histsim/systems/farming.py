@@ -219,7 +219,7 @@ def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryne
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
                      stream, heavy, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
-                     farmer_density, herder_density, flood_yield, mixed_herds, fish_density, cap, mode):
+                     farmer_density, herder_density, flood_yield, mixed_herds, fish_density, fish_intensive, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
             continue
@@ -231,10 +231,13 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                                  flood_dry, slope, stream, heavy, arable_eff, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
         if farm > 0:
-            # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean).
-            farm += fish_density * fish[i]
+            # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean):
+            # the same fish as the foragers there had, and more as farming intensifies.
+            farm += fish[i] * (fish_density + (fish_intensive * intensity[i] if has_intensity else 0.0))
         herding = herder_density * min(herd[i], 2.0) * grazing[i] * weather
         a = max(area[i], 1e-6)
+        # Foragers' capacity already counts the fish (population.forager_capacity); the
+        # same shore feeds farmers no more.
         best, m = forage[i] / a, 1
         if herding > best:
             best, m = herding, 2
@@ -680,7 +683,8 @@ class Farming(System):
                          getattr(self, "_flood_now", self.flood).ravel(),
                          self.grazing.ravel(), self.fish.ravel(),
                          self.area.ravel(), cfg.farmer_density, cfg.herder_density, cfg.flood_yield,
-                         np.ascontiguousarray(mixed, np.float32).ravel(), cfg.fish_density, cap.ravel(), mode.ravel())
+                         np.ascontiguousarray(mixed, np.float32).ravel(), cfg.fish_density, cfg.fish_intensive,
+                         cap.ravel(), mode.ravel())
         # Malaria thins people where the parasite and its mosquitoes live (hot, wet low ground).
         cap *= self.health
         return cap, mode

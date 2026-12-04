@@ -156,8 +156,10 @@ def subgraph(graph, edges, keep):
 
     a, b = edges
     ok = keep(a, b)
-    data = np.asarray(graph[a[ok], b[ok]]).ravel()
     n = graph.shape[0]
+    if not ok.any():
+        return coo_matrix((n, n), dtype=np.float64).tocsr()
+    data = np.asarray(graph[a[ok], b[ok]]).ravel()
     return coo_matrix((np.concatenate([data, data]), (np.concatenate([a[ok], b[ok]]),
                                                       np.concatenate([b[ok], a[ok]]))), shape=(n, n)).tocsr()
 

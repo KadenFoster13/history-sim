@@ -103,6 +103,9 @@ class Population(System):
         # wild pulses), foragers can gather and store a year's food in weeks and live in
         # villages (the Natufians on wild wheat and barley); 0..1 per cell.
         self.wild_harvest = self.shelf.fill(wild_harvest(world), world)
+        fish = getattr(world, "fish", None)
+        self.fish = (np.zeros(world.ocean.shape, np.float32) if fish is None
+                     else np.where(~world.ocean, fish, 0).astype(np.float32))
         state.tables["wild_harvest"] = self.wild_harvest
 
         pop = state.add_layer("population", np.float32, record="snapshot")
@@ -158,6 +161,14 @@ class Population(System):
         unfrozen = (self.base_temp + off) > -2
         cap = np.maximum(cap, np.where(land & unfrozen, cfg.river_forager_density * self.rivers * self.area, 0)
                          .astype(np.float32))
+        # Fish and shellfish feed whoever lives on the shore: rich coasts and lakes kept
+        # foragers settled and well fed long after farmers were next door (Denmark's
+        # Ertebolle until ~4000 BCE, Japan's Jomon, the Pacific Northwest never farmed).
+        # Farmers there fish too (farming.capacity adds the same), so farming wins a coast
+        # only on what its crops add over wild land.
+        if cfg.fish_density > 0:
+            cap = cap + np.where(land & ((self.base_temp + off) > -12),
+                                 cfg.fish_density * self.fish * self.area, 0).astype(np.float32)
         state.cells["forager_capacity"] = cap
         return cap
 
