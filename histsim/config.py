@@ -108,7 +108,8 @@ class SimConfig:
     water_lift: float = 0.5             # water-lifting wheels water (1 + this) times the land canals reach
     terrace_slope: float = 30.0         # terraces stand in for the plough on land this steep (m/km) and steeper
     raised_fields: float = 0.6          # raised fields water this share of wet river and lake land in rainy country
-    intercropping: float = 0.6          # grain and pulses grown together: this share of rotation's rung
+    intercropping: float = 1.0          # grain and pulses grown together: this share of rotation's rung (the milpa
+                                        # sustains maize as rotation does wheat; 0.6 before 0.23.0)
     irrigated_early: float = 0.5        # watered land reaches this share of irrigated_ceiling before iron tools and water-lifting
     double_crop: float = 1.4            # watered land with double cropping feeds this much more (x)
     floodplain_floor: float = 11.0      # a farmed floodplain is cropped every year: at least this (x)

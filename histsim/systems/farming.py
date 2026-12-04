@@ -44,7 +44,7 @@ from worldgen.generator import distance_to
 from ..core.calendar import label
 from ..core.rng import draws_at, hits
 from ..core.simulation import System
-from .geo import DIRECTIONS4, band, cell_area_km2, cell_scale, neighbour_count, neighbour_index, rounds_for
+from .geo import DIRECTIONS4, band, cell_area_km2, cell_scale, neighbour_count, neighbour_index, rounds_for, touches
 from .population import FARMING, FORAGING, HERDING, OPENNESS, _by_biome
 
 KEYS = [sp.key for sp in SPECIES]
@@ -68,7 +68,7 @@ STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slo
 
 @njit(cache=True)
 def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                  stream, heavy, arable_eff, consts):
+                  stream, heavy, arable_eff, works, lakeside, consts):
     """The intensification ceiling of one cell (see Farming.ceiling)."""
     steep_slope, hoe, plough_c, manure_c, irrigated, paddy_c = (consts[0], consts[1], consts[2], consts[3],
                                                                 consts[4], consts[5])
@@ -111,7 +111,8 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     # heaped into fields between channels by hand (the Maya lowlands, the Basin of Mexico,
     # Lake Titicaca): farmed like watered land.
     if raised:
-        wet = irrigable[i] * (1 - dryness[i]) * consts[18]
+        # Lake beds count whatever the rain: the chinampas of the semi-arid Basin of Mexico.
+        wet = irrigable[i] * max(1 - dryness[i], lakeside[i]) * consts[18]
         if wet > water:
             water = wet
     # Paddies on level land are watered by streams, ponds and the monsoon rain held in
@@ -141,7 +142,10 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     # `irrigated_early` of the irrigated ceiling; iron tools (levelling, bunding, clearing
     # valley floors) and water-lifting (wheels, chain pumps) the rest. (A farmed
     # floodplain is cropped every year from the start: see flood_floor.)
-    irrigated = irrigated * (consts[16] + (1 - consts[16]) * 0.5 * (iron + lift))
+    # Without iron, a kingdom's corvee labour does the same levelling, bunding and digging
+    # (the Aztec dikes and canals, the Chimu's coastal canals, Ur III before iron).
+    tools = max(float(iron), works[i])
+    irrigated = irrigated * (consts[16] + (1 - consts[16]) * 0.5 * (tools + lift))
     if rain > irrigated - 1:
         rain = irrigated - 1
     top = (rain + (irrigated - 1 - rain) * water) * quality
@@ -209,16 +213,16 @@ def _within_kernel(sums, where, half, reach, near):
 
 @njit(cache=True, parallel=True)
 def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                    stream, heavy, arable_eff, consts, out):
+                    stream, heavy, arable_eff, works, lakeside, consts, out):
     for i in prange(out.shape[0]):
         out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry,
-                               slope, stream, heavy, arable_eff, consts)
+                               slope, stream, heavy, arable_eff, works, lakeside, consts)
 
 
 @njit(cache=True, parallel=True)
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
-                     stream, heavy, arable_eff, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
+                     stream, heavy, arable_eff, works, lakeside, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
                      farmer_density, herder_density, flood_yield, mixed_herds, fish_density, fish_intensive, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
@@ -228,7 +232,7 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         farm = farmer_density * crops * arable[i] * weather * (1 + flood_yield * flood[i])
         if has_intensity:
             ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c,
-                                 flood_dry, slope, stream, heavy, arable_eff, consts)
+                                 flood_dry, slope, stream, heavy, arable_eff, works, lakeside, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
         if farm > 0:
             # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean):
@@ -587,6 +591,8 @@ class Farming(System):
         # of the irrigated ceiling, the least intensity a farmed floodplain has.
         self.flood_floor = (np.clip(self.flood / 0.4, 0, 1) * self.flood_dry
                             * (cfg.floodplain_floor - 1) / (cfg.irrigated_ceiling - 1)).astype(np.float32)
+        # Lakeshores: chinampas and other raised fields work there whatever the rain.
+        self.lakeside = np.where(land, band(touches(world.lake), self.scale), 0).astype(np.float32)
         # Heavy soils (0..1): the wet clays of cool, rainy lowlands (northern Europe's
         # forests), which the scratch plough barely turns and the heavy mouldboard plough
         # opened up from ~600 CE.
@@ -836,7 +842,24 @@ class Farming(System):
         return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet, self.irrigable.ravel(),
                 self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),
-                self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(), consts)
+                self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(),
+                self._works(state).ravel(), self.lakeside.ravel(), consts)
+
+    def _works(self, state):
+        """1 where a kingdom or empire rules (corvee labour for watered land's works), else 0;
+        worked out once a year."""
+        cached = getattr(self, "_works_cache", None)
+        if cached is not None and cached[0] == state.year:
+            return cached[1]
+        own = state.cells.get("state")
+        polity = state.tables.get("polity")
+        out = np.zeros(state.shape, np.float32)
+        if own is not None and polity is not None and len(polity.records):
+            big = np.array([r is not None and r["kind"] in ("kingdom", "empire") for r in polity.records], bool)
+            out = big[np.minimum(own, len(big) - 1)].astype(np.float32)
+            out[own <= 0] = 0
+        self._works_cache = (state.year, out)
+        return out
 
     def _quality_arable(self, state):
         """Arable share for the ceiling's land quality: rice farmers' marshes count undrained;
