@@ -34,6 +34,9 @@ class SimConfig:
     forager_density_per_npp: float = 0.00004   # people per km2 per g/m2/yr of plant growth
     coast_bonus: float = 1.0            # extra foragers on sea coasts (x1 + this)
     wild_harvest_bonus: float = 1.0     # extra foragers where storable wild staples grow natively (x1 + this, full stands)
+    nut_forest_bonus: float = 1.0       # ... and where mast forests drop storable nuts (acorns, chestnuts, hickory,
+                                        # hazel): x(1 + this) more in full nut forest (Jomon Japan, Kuahuqiao and Hemudu,
+                                        # California's acorn villages, the Eastern Woodlands)
     river_bonus: float = 0.6            # extra foragers by big rivers and lakes
     river_forager_density: float = 0.01 # people per km2 by big rivers and lakes at least, even in desert
     forager_growth: float = 0.002       # yearly growth rate where there's room (falls to 0 at capacity)

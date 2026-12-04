@@ -71,6 +71,25 @@ def wild_harvest(world):
     return out
 
 
+# Forests whose trees drop storable nuts, and how fully (temperate rainforest here includes
+# the subtropical evergreen oak and chestnut forests of south China and southern Japan).
+NUT_BIOMES = {"Temperate forest": 1.0, "Temperate rainforest": 1.0, "Tropical dry forest": 0.4, "Scrubland": 0.3}
+
+
+def nut_forest(world):
+    """0..1 per cell: mast forest (acorns, chestnuts, hickory, hazel): broadleaf forest from a
+    mean year of ~6 C (fully from 10 C) to ~22 C (fading out by 26 C), with 500+ mm of rain."""
+    from worldgen import BIOME_ID
+    t, p = world.temperature_c, world.precip_mm
+    out = np.zeros(world.ocean.shape, np.float32)
+    for name, v in NUT_BIOMES.items():
+        if name in BIOME_ID:
+            out = np.where(world.biome == BIOME_ID[name], v, out)
+    warm = np.clip((t - 6) / 4, 0, 1) * np.clip((26 - t) / 4, 0, 1)
+    wet = np.clip((p - 500) / 300, 0, 1)
+    return (out * warm * wet * ~world.ocean).astype(np.float32)
+
+
 def plant_growth(temperature_c, precip_mm):
     """Net plant growth, g/m2/yr (the 'Miami model': limited by warmth or by rain)."""
     by_warmth = 3000 / (1 + np.exp(1.315 - 0.119 * temperature_c))
@@ -107,6 +126,10 @@ class Population(System):
         self.fish = (np.zeros(world.ocean.shape, np.float32) if fish is None
                      else np.where(~world.ocean, fish, 0).astype(np.float32))
         state.tables["wild_harvest"] = self.wild_harvest
+        # Mast forests: broadleaf forest (oaks, chestnuts, hickory, walnuts, hazel) from cool
+        # temperate to subtropical, wet enough for trees. Feeds foragers only (nuts weren't
+        # what was tamed into crops).
+        self.nuts = self.shelf.fill(nut_forest(world), world)
 
         pop = state.add_layer("population", np.float32, record="snapshot")
         state.add_layer("subsistence", np.uint8, record="changes")
@@ -156,6 +179,8 @@ class Population(System):
                        cfg.forager_density_per_npp, cfg.coast_bonus, cap.ravel())
         if cfg.wild_harvest_bonus > 0:
             cap = (cap * (1 + cfg.wild_harvest_bonus * self.wild_harvest)).astype(np.float32)
+        if cfg.nut_forest_bonus > 0:
+            cap = (cap * (1 + cfg.nut_forest_bonus * self.nuts)).astype(np.float32)
         # Fish and waterfowl don't depend on the rain where the river runs: a big river or
         # lake feeds some foragers even through desert (the Nile, the Euphrates, the Indus).
         unfrozen = (self.base_temp + off) > -2
