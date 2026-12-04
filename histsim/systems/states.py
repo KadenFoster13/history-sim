@@ -49,6 +49,7 @@ from .geo import shift
 from worldgen.hydrology import cell_river_flow
 
 from ..agents import Neighbour, Situation, StateAI
+from ..core.calendar import real_label
 from ..core.rng import draws_at, hits
 from ..core.simulation import System
 from .geo import (DIRECTIONS4, ShelfSource, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
@@ -238,6 +239,9 @@ class States(System):
         self._migrated = set()            # great droughts that have already driven a migration
         self._drought_area = {}           # each great drought's land, worked out once
         self.ruler_culture = np.zeros(1, np.int64)
+        self.overlord = np.zeros(1, np.int64)       # by state: its overlord (0 = none): vassals and tribute
+        self.vassal_since = np.zeros(1)
+        self.hold = np.full(1, 1e12)                # by state: people it can hold (the ladder of rule)
         self._last_admin = self._last_decide = -10 ** 9
         self._first_kingdom = self._first_empire = False
         self._largest, self._largest_year = None, -10 ** 9
@@ -291,6 +295,10 @@ class States(System):
         if surging.any():
             self.military = np.where(surging, self.military * cfg.surge_military, self.military)
         self.power = self.military * self.cohesion[:n]
+        # Vassals pay tribute and send levies: part of their strength is their overlord's.
+        vs = np.flatnonzero(self.overlord[:n] > 0)
+        if len(vs):
+            np.add.at(self.power, self.overlord[vs], self.cfg.tribute_share * self.power[vs])
         # Tolls and markets: a state through whose towns much trade passes is the stronger.
         trade = state.cells.get("trade")
         if trade is not None and cfg.trade_power > 0 and float(trade.sum()) > 0:
@@ -402,6 +410,7 @@ class States(System):
         if state.year - self._last_admin >= cfg.admin_years:
             self._last_admin = state.year
             self._admin(state)
+            self._vassals(state)
         self._stats(state)
 
     # ------------------------------------------------------------- cohesion
@@ -450,6 +459,8 @@ class States(System):
                           ("provinces", cfg.hold_provinces), ("census", cfg.hold_census),
                           ("post", cfg.hold_post), ("examinations", cfg.hold_examinations)):
             hold = hold * (1 + (mult - 1) * k[key])
+        self._grow_arrays(n)
+        self.hold[:n] = hold
         rulers = state.tables.get("rulers_system")
         ids = np.arange(n)
         if rulers is not None:   # an able administrator holds a big realm together
@@ -835,6 +846,11 @@ class States(System):
             self.gained = np.concatenate([self.gained, np.zeros(extra)])
             self.ruler_culture = np.concatenate([self.ruler_culture, np.zeros(extra, np.int64)])
             self.surge_until = np.concatenate([self.surge_until, np.zeros(extra)])
+        if len(self.overlord) < n:
+            extra = n - len(self.overlord) + 64
+            self.overlord = np.concatenate([self.overlord, np.zeros(extra, np.int64)])
+            self.vassal_since = np.concatenate([self.vassal_since, np.zeros(extra)])
+            self.hold = np.concatenate([self.hold, np.full(extra, 1e12)])
 
     def _name(self, state, culture, cell):
         """A short name for a new state, in its rulers' language, and its capital's name."""
@@ -909,6 +925,120 @@ class States(System):
         self.gained[:n] += got / np.maximum(held, 1)
 
     # ------------------------------------------------------------------ war
+    # ------------------------------------------------------- vassals, peace
+    def _make_vassal(self, state, weak, strong, how):
+        """`weak` becomes a vassal of `strong` (keeping its ruler, people and faith; paying
+        tribute and fighting in its wars). Its own vassals pass to the overlord."""
+        records = state.tables["states"]
+        if records[weak]["ended"] is not None or records[strong]["ended"] is not None or weak == strong:
+            return
+        if self.overlord[strong] == weak:                 # no circles
+            return
+        if any(weak in w["attackers"] + w["defenders"] for w in self.wars.values()):
+            return
+        top = int(self.overlord[strong]) or strong        # a vassal's vassal serves the overlord above
+        self.overlord[np.flatnonzero(self.overlord == weak)] = top
+        self.overlord[weak] = top
+        self.vassal_since[weak] = state.year
+        records[weak].setdefault("overlords", []).append([state.year, int(top)])
+        if self._notable(top, weak) and self.people[weak] >= NOTABLE:
+            verb = {"submits": "submits to", "defeated": "is beaten and becomes a vassal of"}.get(how, "becomes a vassal of")
+            state.event("state", f"The {records[weak]['title']} {verb} the {records[top]['title']}, "
+                                 f"paying tribute and sending levies.", state_id=int(top), vassal=int(weak))
+
+    def _free(self, state, v, why):
+        records = state.tables["states"]
+        top = int(self.overlord[v])
+        if not top:
+            return
+        self.overlord[v] = 0
+        if records[v]["ended"] is None:
+            records[v].setdefault("overlords", []).append([state.year, 0])
+            if why and self._notable(top, v) and self.people[v] >= NOTABLE:
+                state.event("state", f"The {records[v]['title']} {why} the {records[top]['title']}.",
+                            state_id=int(v), overlord=top)
+
+    def _vassals(self, state):
+        """Vassals are absorbed once their overlord can hold them, or break free when it is
+        weak (low cohesion, overextended)."""
+        cfg = state.config
+        records = state.tables["states"]
+        own = state.cells["state"]
+        n = len(records)
+        for v in np.flatnonzero(self.overlord[:n] > 0):
+            o = int(self.overlord[v])
+            if records[o]["ended"] is not None:
+                self._free(state, int(v), "is free again after the fall of")
+                continue
+            if records[v]["ended"] is not None:
+                self.overlord[v] = 0
+                continue
+            years = state.year - self.vassal_since[v]
+            people = self.people[o] + self.people[v] if o < len(self.people) and v < len(self.people) else 0
+            weak = 1 - self.cohesion[o]
+            over = people / max(self.hold[o], 1.0)
+            revolt = cfg.vassal_revolt * weak ** 2 * (0.5 + over)
+            if self.rng.random() < 1 - np.exp(-revolt * cfg.admin_years):
+                self._free(state, int(v), "breaks free from")
+                continue
+            if years >= cfg.vassal_integrate_years and over <= 1.0 and \
+                    self.rng.random() < 1 - np.exp(-cfg.vassal_integrate * cfg.admin_years / 100):
+                mask = own == v
+                own[mask] = o
+                self._end_state(state, int(v), f"absorbed into the {records[o]['title']}")
+                self._patch_distances(state, mask)
+                if self._notable(o, int(v)) and self.people[v] >= NOTABLE:
+                    state.event("state", f"The {records[v]['title']}, long a vassal, is absorbed into the "
+                                         f"{records[o]['title']}.", state_id=o, absorbed=int(v))
+
+    def _peace(self, state, war, winner, loser, net):
+        """Terms of peace: a clear win takes border districts, a crushing one makes the loser a
+        vassal (or annexes it, if the winner can hold it); winning feeds a rising power."""
+        cfg = state.config
+        records = state.tables["states"]
+        if records[winner]["ended"] is not None or records[loser]["ended"] is not None:
+            return
+        own = state.cells["state"]
+        lost = int((own == loser).sum())
+        share = net / max(lost + net, 1)
+        self.cohesion[winner] = min(1.0, self.cohesion[winner] + cfg.win_cohesion)
+        self.drive[winner] = min(1.0, self.drive[winner] + cfg.win_drive)
+        self.cohesion[loser] = max(0.02, self.cohesion[loser] - cfg.win_cohesion)
+        if share >= cfg.peace_crush or war.get("capital_fell"):
+            whole = self.people[winner] + self.people[loser] if max(winner, loser) < len(self.people) else 1e18
+            if whole <= self.hold[winner] * cfg.peace_annex_hold and self.overlord[winner] == 0:
+                mask = own == loser
+                own[mask] = winner
+                self._end_state(state, int(loser), f"annexed by the {records[winner]['title']}")
+                self._patch_distances(state, mask)
+                if self._notable(winner, loser):
+                    state.event("war", f"The {records[winner]['title']} annexes the {records[loser]['title']}.",
+                                war=war["id"])
+            else:
+                self._make_vassal(state, int(loser), int(winner), "defeated")
+            return
+        if share >= cfg.peace_cede:
+            # Border districts: the loser's land within a few days' march of the winner's.
+            r = max(1, int(round(cfg.cede_km / (state.world.grid.km_per_px))))
+            near = own == winner
+            for _ in range(r):
+                grow = near.copy()
+                for dy, dx in DIRECTIONS4:
+                    grow |= shift(near, dy, dx)
+                near = grow
+            take = near & (own == loser)
+            take.flat[records[loser]["capital"]] = False
+            if take.any() and take.sum() < 0.5 * lost:
+                own[take] = winner
+                self._gain(np.full(int(take.sum()), winner))
+                self._patch_distances(state, take)
+                towns = [self._place_name(state, int(c)) for c in np.flatnonzero(take.ravel())]
+                towns = [t for t in towns if t][:3]
+                if self._notable(winner, loser):
+                    where = (" " + ", ".join(towns[:-1]) + (" and " if len(towns) > 1 else "") + towns[-1]) if towns else " border districts"
+                    state.event("war", f"By the peace of {real_label(state.year)}, the {records[loser]['title']} cedes"
+                                       f"{where} to the {records[winner]['title']}.", war=war["id"])
+
     def _war_keys(self):
         if not self.pair_war:
             return np.zeros(0, np.int64)
@@ -1108,6 +1238,8 @@ class States(System):
         religion = state.tables.get("religion")
         naming = state.tables.get("naming")
         for sid, nbs in neighbours.items():
+            if sid < len(self.overlord) and self.overlord[sid]:
+                continue        # a vassal's wars are its overlord's
             if self.people[sid] < cfg.min_war_people:
                 continue
             # Temper x eagerness: a young, unsated dynasty attacks readily, an old or busy one
@@ -1126,18 +1258,23 @@ class States(System):
                 pair = (min(sid, other), max(sid, other))
                 sit.neighbours.append(Neighbour(
                     id=other, border=count * self.scale, ratio=ratio, at_war=pair in self.pair_war,
-                    truce=self.truces.get(pair, -1) > year, allied=self.alliances.get(pair, -1) > year,
+                    truce=self.truces.get(pair, -1) > year,
+                    allied=self.alliances.get(pair, -1) > year or bool(
+                        other < len(self.overlord) and self.overlord[other] == sid),
                     their_wars=wars_of.get(other, 0), same_family=families.get(sid) == families.get(other),
                     threat=float(self.power[other] / max(self.power[sid], 1e-9)),
                     refugees=float(max(min(left[other], came[sid]), min(left[sid], came[other]))
                                    / max(min(self.people[sid], self.people[other]), 1.0)),
-                    faith=religion.relation(sid, other) if religion is not None else 0))
+                    faith=religion.relation(sid, other) if religion is not None else 0,
+                    vassal=bool(other < len(self.overlord) and self.overlord[other] > 0)))
             for action, target in self.ai.decide(sit, cfg.decision_years):
                 pair = (min(sid, target), max(sid, target))
                 if action == "war" and pair not in self.pair_war:
                     self._declare(state, sid, target)
                 elif action == "annex" and pair not in self.pair_war:
                     self._submit(state, target, sid)
+                elif action == "vassal" and pair not in self.pair_war:
+                    self._make_vassal(state, target, sid, "submits")
                 elif action == "ally" and pair not in self.pair_war:
                     self.alliances[pair] = year + int(self.rng.integers(40, 150))
 
@@ -1164,14 +1301,26 @@ class States(System):
                   if s not in (attacker, defender)
                   and self.alliances.get((min(s, defender), max(s, defender)), -1) > year
                   and (min(s, attacker), max(s, attacker)) not in self.pair_war]
-        war = {"id": len(state.tables["wars"]), "attackers": [int(attacker)],
-               "defenders": [int(defender)] + [int(s) for s in allies],
+        # A vassal's overlord defends it; vassals fight in their overlord's wars.
+        top = int(self.overlord[defender]) if defender < len(self.overlord) else 0
+        if top and top != attacker and records[top]["ended"] is None and top not in allies:
+            allies.append(top)
+        side_a = [int(attacker)] + [int(v) for v in np.flatnonzero(self.overlord[:len(records)] == attacker)
+                                    if records[v]["ended"] is None and v != defender]
+        side_d = [int(defender)] + [int(s) for s in allies]
+        side_d += [int(v) for d in list(side_d) for v in np.flatnonzero(self.overlord[:len(records)] == d)
+                   if records[v]["ended"] is None and v not in side_a and v not in side_d]
+        side_d = [int(defender)] + [x for x in side_d[1:] if x not in side_a and x != defender]
+        side_a = [x for x in side_a if x not in side_d]
+        war = {"id": len(state.tables["wars"]), "attackers": side_a,
+               "defenders": side_d,
                "started": year, "ended": None, "outcome": None, "net": 0, "cells": 0,
                "capital_fell": False, "_weariness": 0.0}
         state.tables["wars"].append(war)
         self.wars[war["id"]] = war
-        for d in war["defenders"]:
-            self.pair_war[(min(attacker, d), max(attacker, d))] = war["id"]
+        for a in war["attackers"]:
+            for d in war["defenders"]:
+                self.pair_war[(min(a, d), max(a, d))] = war["id"]
         if self._notable(attacker, defender):
             names = [records[s]["name"] for s in allies[:3]]
             joined = ""
@@ -1206,11 +1355,14 @@ class States(System):
             net = war["net"]
             a, d = war["attackers"][0], war["defenders"][0]
             war["outcome"] = "attacker" if net > 0 else "defender" if net < 0 else "stalemate"
-            for s in war["defenders"]:
-                pair = (min(a, s), max(a, s))
-                self.pair_war.pop(pair, None)
-                self.truces[pair] = state.year + int(self.rng.integers(*cfg.truce_years))
+            for x in war["attackers"]:
+                for s in war["defenders"]:
+                    pair = (min(x, s), max(x, s))
+                    self.pair_war.pop(pair, None)
+                    self.truces[pair] = state.year + int(self.rng.integers(*cfg.truce_years))
             del self.wars[wid]
+            if alive and net != 0:
+                self._peace(state, war, a if net > 0 else d, d if net > 0 else a, abs(net))
             if alive and war["cells"] > 0 and self._notable(a, d):
                 ra, rd = records[a], records[d]
                 if net > 0:
@@ -1375,6 +1527,11 @@ class States(System):
             war = self.wars.get(self.pair_war[pair])
             if war is not None:
                 war["capital_fell"] = True
+        if sid < len(self.overlord):
+            for v in np.flatnonzero(self.overlord == sid):
+                self._free(state, int(v), None)
+            if self.overlord[sid]:
+                self.overlord[sid] = 0
 
     def _tidy(self, state):
         """Enclaves surrounded by one state join it, and tiny statelets (a cell or two, not a
@@ -1600,6 +1757,10 @@ class States(System):
             "empires": sum(1 for s in alive if records[s]["kind"] == "empire"),
             "people_in_states": float(pop[own > 0].sum() / total),
             "largest_state_share": float(max((people[s] for s in alive), default=0) / total),
+            "largest_realm_share": float(max((people[s] + sum(people[v] for v in alive if v < len(self.overlord)
+                                                               and self.overlord[v] == s) for s in alive
+                                              if s >= len(self.overlord) or self.overlord[s] == 0), default=0) / total),
+            "vassals": int(sum(1 for s in alive if s < len(self.overlord) and self.overlord[s] > 0)),
             "wars": len(self.wars),
             "wars_started": len(state.tables["wars"]),
             "war_deaths_per_year": self._deaths / self.every,

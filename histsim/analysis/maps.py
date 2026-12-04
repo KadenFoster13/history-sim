@@ -179,11 +179,16 @@ def state_map(world, layers, tables=None, background="terrain", year=None):
     if own is None or not tables or not tables.get("states"):
         return img
     colours = state_colours(tables)
+    # Vassals in their overlord's colour, a little lighter (the realm).
+    tops = realm_overlords(tables, year)
+    vassal = (own > 0) & (tops[own] > 0)
+    colours_cell = colours[np.where(vassal, tops[own], own)]
     kind = state_kinds(tables, year)[own]
     here = own > 0
-    chief = here & (kind == 0)
-    solid = here & (kind > 0)
-    img[solid] = colours[own[solid]] * 0.8 + img[solid] * 0.2
+    chief = here & (kind == 0) & ~vassal
+    solid = here & ((kind > 0) | vassal)
+    img[solid] = colours_cell[solid] * 0.8 + img[solid] * 0.2
+    img[vassal] = colours_cell[vassal] * 0.55 + img[vassal] * 0.45
     img[chief] = colours[own[chief]] * 0.45 + img[chief] * 0.55
     rows, cols = np.indices(own.shape)
     img[chief & ((rows + cols) % 3 == 0)] *= 0.8          # hatching
@@ -247,6 +252,21 @@ def trade_map(world, layers, tables=None, background="terrain", year=None):
     v = np.clip(np.log10(np.maximum(trade[here], 0.5)) / 3.5, 0, 1)      # 0.5 .. ~3,000
     img[here] = colormaps["plasma"](0.15 + 0.85 * v)[:, :3]
     return img
+
+
+def realm_overlords(tables, year=None):
+    """By state id: its overlord in `year` (0 = none), from each state's `overlords` history."""
+    states = tables["states"]
+    out = np.zeros(len(states), np.int64)
+    for st in states:
+        if st is None or not st.get("overlords"):
+            continue
+        top = 0
+        for y, o in st["overlords"]:
+            if year is None or y <= year:
+                top = o
+        out[st["id"]] = top if top < len(states) else 0
+    return out
 
 
 def state_colours(tables):

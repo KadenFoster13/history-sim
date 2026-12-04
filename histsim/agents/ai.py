@@ -28,6 +28,7 @@ class Neighbour:
     threat: float               # how much stronger they are than us overall (their power / ours)
     refugees: float = 0.0       # famine refugees between us lately, as a share of the smaller's people
     faith: int = 0              # 1 = one universal faith, -1 = differing organised faiths, 0 = neither
+    vassal: bool = False        # they are already someone's vassal
 
 
 @dataclass
@@ -78,6 +79,11 @@ class StateAI:
             if (not nb.at_war and nb.ratio >= cfg.submit_ratio and nb.threat <= 1 / cfg.submit_ratio
                     and self.rng.random() < cfg.submit_chance * s.diplomacy):
                 actions.append(("annex", nb.id))
+                break
+        for nb in s.neighbours:                           # weaker neighbours may become vassals
+            if (not nb.at_war and not nb.truce and not nb.vassal and cfg.vassal_ratio <= nb.ratio < cfg.submit_ratio
+                    and nb.threat <= 1 / cfg.vassal_ratio and self.rng.random() < cfg.vassal_chance * s.diplomacy):
+                actions.append(("vassal", nb.id))
                 break
         for nb in s.neighbours:                           # seek protection against a giant
             if nb.threat > cfg.alliance_threat and not nb.at_war:
