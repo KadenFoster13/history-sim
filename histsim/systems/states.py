@@ -97,7 +97,7 @@ _NEIGHBOURS8 = {}
 
 
 @njit(cache=True, parallel=True)
-def _absorb_kernel(own, pop, local, area, worth, expanding, cell_count, few_cells, nbr8, resistance, rate,
+def _absorb_kernel(own, pop, local, area, worth, expanding, creep, cell_count, few_cells, nbr8, resistance, rate,
                    best_owner, chance):
     for i in prange(own.shape[0]):
         if own[i] != 0 or not pop[i] > 0:
@@ -114,7 +114,7 @@ def _absorb_kernel(own, pop, local, area, worth, expanding, cell_count, few_cell
         best_owner[i] = bo
         density = pop[i] / max(area[i], 1e-6)
         ratio = bl / (resistance * np.sqrt(max(density, 1e-3) * 2500))
-        way = worth[i] * expanding[bo]
+        way = worth[i] * expanding[bo] + creep[i]
         hold = 0
         for k in range(nbr8.shape[0]):
             if own[nbr8[k, i]] == bo:
@@ -301,7 +301,8 @@ class States(System):
         self.reach = cfg.reach_km * (1 + cfg.reach_growth * np.log10(1 + self.people / 1e5))
         # The technology of rule carries a state's grip further.
         self.reach *= (1 + cfg.writing_reach * knows["writing"] + cfg.roads_reach * knows["roads"]
-                       + cfg.riding_reach * knows["riding"] + cfg.bureaucracy_reach * knows["bureaucracy"])
+                       + cfg.riding_reach * knows["riding"] + cfg.bureaucracy_reach * knows["bureaucracy"]
+                       + cfg.post_reach * knows["post"])
         if rulers is not None:
             self.reach *= rulers.factor("administration", np.arange(n), cfg.ruler_admin_reach)
         if naming is not None and hasattr(naming, "trait_of"):   # a centralised people's rule reaches further
@@ -354,7 +355,8 @@ class States(System):
         from ..tech import INDEX
         tech = state.cells.get("tech")
         keys = ("copper", "bronze", "iron", "chariot", "armies", "writing", "roads", "riding",
-                "bureaucracy", "law", "monuments", "walls", "siegecraft")
+                "bureaucracy", "law", "monuments", "walls", "siegecraft", "coinage", "provinces", "census",
+                "post", "examinations")
         if tech is None or n == 0:
             return {k: np.zeros(n, np.float32) for k in keys}
         caps = self._lookups(n)[0]
@@ -439,7 +441,15 @@ class States(System):
         k = self.knows
         # Big states also overextend: elites multiply and quarrel, provinces drift apart.
         # Scribes and officials (bureaucracy, writing) let much bigger states hold together.
-        hold = cfg.overextension_people * (1 + cfg.bureaucracy_hold * k["bureaucracy"] + cfg.writing_hold * k["writing"])
+        # The ladder of rule: how many people a state can hold before its size wears it down,
+        # from what its rulers know (chiefs and kings without writing ~0.8M; with everything
+        # up to examined officials ~100M: Han China, Rome, the Yuan).
+        hold = cfg.hold_base * np.ones(n)
+        for key, mult in (("writing", cfg.hold_writing), ("bureaucracy", cfg.hold_bureaucracy),
+                          ("law", cfg.hold_law), ("roads", cfg.hold_roads), ("coinage", cfg.hold_coinage),
+                          ("provinces", cfg.hold_provinces), ("census", cfg.hold_census),
+                          ("post", cfg.hold_post), ("examinations", cfg.hold_examinations)):
+            hold = hold * (1 + (mult - 1) * k[key])
         rulers = state.tables.get("rulers_system")
         ids = np.arange(n)
         if rulers is not None:   # an able administrator holds a big realm together
@@ -459,7 +469,23 @@ class States(System):
         religion = state.tables.get("religion")
         if religion is not None and len(religion.state_same) >= n:
             loss = loss * (1 - cfg.faith_cohesion * religion.state_same[:n])
-        da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * a)
+        # Institutions hold a quiet heartland: cohesion there drifts down to a floor set by
+        # writing, officials, written law, roads, a faith shared with the rulers, a people
+        # used to strong rule and an able administrator (Rome's and Han China's long
+        # centuries), not to nothing; below it, it recovers toward it. Chiefdoms have none.
+        floor = (cfg.floor_writing * k["writing"] + cfg.floor_bureaucracy * k["bureaucracy"]
+                 + cfg.floor_law * k["law"] + cfg.floor_roads * k["roads"])
+        if religion is not None and len(religion.state_same) >= n:
+            floor = floor + cfg.floor_faith * religion.state_same[:n]
+        naming = state.tables.get("naming")
+        if naming is not None and hasattr(naming, "trait_of") and len(self.ruler_culture) >= n:
+            floor = floor + cfg.floor_centralised * np.clip(
+                (naming.trait_of("centralised", self.ruler_culture[:n]) - 0.5) * 2, 0, 1)
+        if rulers is not None:
+            floor = floor + cfg.floor_admin * np.clip(rulers.factor("administration", ids, 1.0) - 1, 0, 1)
+        floor = np.where(self.chief[:n], 0.0, np.clip(floor, 0, cfg.floor_max))
+        floor = floor / overextension          # beyond what its institutions hold, the floor sinks
+        da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * (a - floor))
         # Secular cycles (Turchin): long crowding on the land - people at what it feeds, land
         # short, rents high, elites multiplying - wears a state's cohesion down, and famine
         # breaks it at a stroke (the Yellow Turbans, the Red Turbans, Li Zicheng).
@@ -498,6 +524,44 @@ class States(System):
         bursts while the drive is high, plateaus in between."""
         cfg = self.cfg
         return np.clip((self._drive_now(sids) - cfg.expand_from) / cfg.expand_ramp, 0, 1)
+
+    def _creep(self, state):
+        """Per cell: how readily a neighbouring state takes in this stateless village even
+        between bursts of expansion, by what it is worth to have (Sweden creeping up the
+        Norrland coast and into Finland for furs, fish and farmland, racing Novgorod):
+        dense farmers to tax, valuable goods (furs, salt, gold and silver, spices, ivory,
+        amber, incense), trade passing through, and land a rival also borders. Poor land
+        with nothing to take stays outside (only a driven state pushes into it)."""
+        cfg = state.config
+        pop = state.cells["population"]
+        mode = state.cells["subsistence"]
+        way = np.array([0, cfg.worth_foragers, cfg.worth_herders, 1.0], np.float32)
+        value = np.clip(pop * way[mode] / np.maximum(self.area, 1e-6) / cfg.creep_density, 0, 1)
+        if getattr(self, "_goods_value", None) is None:
+            from .trade import TRADE_GOODS
+            world = state.world
+            g = np.zeros(pop.shape, np.float32)
+            for name in ("spices", "incense", "ivory", "furs", "amber", "salt"):
+                layer = getattr(world, name, None)
+                if layer is not None:
+                    g = np.maximum(g, layer * TRADE_GOODS[name][0] / 10)
+            gold, silver = getattr(world, "gold", None), getattr(world, "silver", None)
+            if gold is not None and silver is not None:
+                g = np.maximum(g, np.clip(gold + silver, 0, 1))
+            self._goods_value = g
+        value = value + self._goods_value
+        trade = state.cells.get("trade")
+        if trade is not None:
+            value = value + cfg.creep_trade * trade / (trade + cfg.trade_half)
+        own = state.cells["state"]
+        first = np.zeros(own.shape, own.dtype)
+        rival = np.zeros(own.shape, bool)
+        for dy, dx in DIRECTIONS4:
+            nb = shift(own, dy, dx)
+            rival |= (nb > 0) & (first > 0) & (nb != first)
+            first = np.where((first == 0) & (nb > 0), nb, first)
+        value = value + cfg.creep_rival * rival
+        return (cfg.creep_pace * np.clip((value - cfg.creep_from) / (1 - cfg.creep_from), 0, 1)).astype(np.float64)
 
     def _horses(self, state):
         """Cells whose people keep horses (riders: herders become formidable)."""
@@ -822,11 +886,12 @@ class States(System):
         #   state of a few cells grows outward all round (it has no borders to fill in yet).
         n = len(self.cell_count)
         expanding = self._expanding(np.arange(n)).astype(np.float64)
+        creep = self._creep(state)
         best_owner = np.zeros_like(own)
         chance = np.zeros(own.shape)
         nbr8 = self._nbr8(own.shape)
         _absorb_kernel(own.ravel(), pop.ravel(), self.local.ravel(), self.area.ravel(), self.worth.ravel(),
-                       expanding, self.cell_count, cells_for(4, self.scale), nbr8, cfg.absorb_resistance,
+                       expanding, creep.ravel(), self.cell_count, cells_for(4, self.scale), nbr8, cfg.absorb_resistance,
                        cfg.absorb_rate / (self.scale * rounds) * dt, best_owner.ravel(), chance.ravel())
         take = hits(self.rng, free & (best_owner > 0), chance)
         if take.any():
@@ -1245,8 +1310,9 @@ class States(System):
             cap_size = max(float(size.flat[rec["capital"]]), float(biggest[sid])) if size is not None else 0.0
             kind = rec["kind"]
             # Promotions at the thresholds; demotions only well below them (no flickering).
-            if people >= empire or (people >= empire * cfg.empire_mixed and own_share < 0.5):
-                kind = "empire"
+            officials = self.knows["bureaucracy"][sid] > 0 if sid < len(self.knows["bureaucracy"]) else False
+            if officials and (people >= empire or (people >= empire * cfg.empire_mixed and own_share < 0.5)):
+                kind = "empire"   # an empire rules through officials, not just many people
             elif kind == "empire" and people >= empire * cfg.empire_keep:
                 pass
             elif people >= cfg.kingdom_people and (cap_size >= cfg.kingdom_capital_min

@@ -111,7 +111,7 @@ TECHS = (
     T("counting", "counting and the calendar", "keep counts and a calendar", "rule", needs=("towns",),
       rarity=3, crowd=0.5, earth=-3500, effect="needed for bureaucracy"),
     T("writing", "writing", "invent writing", "rule", ("counting",), needs=("towns",), finds=("state",),
-      rarity=40, crowd=1.8, earth=-3200, effect="records: cohesion lasts, reach up"),
+      rarity=10, crowd=1.8, earth=-3200, effect="records: cohesion lasts, reach up"),
     T("bureaucracy", "bureaucracy", "rule through scribes and officials", "rule", ("writing",),
       needs=("state",), finds=("kingdom",), rarity=10, crowd=1.0, earth=-2500,
       effect="overextension from a larger size"),
@@ -175,6 +175,23 @@ TECHS = (
     T("seagoing", "seagoing ships", "build ships that cross the open sea", "transport", ("sailing",),
       needs=("water",), finds=("towns",), rarity=15, crowd=0.8, earth=-1200,
       effect="trade across open water"),
+    # ---- the ladder of rule (states.py): each lets a state hold more people before size
+    # breaks it. Provinces under appointed governors (Assyria ~850 BCE, Persia's satrapies).
+    T("provinces", "provinces and governors", "rule through provinces and governors", "rule",
+      ("bureaucracy",), needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-850,
+      effect="a state holds more people"),
+    # Registers of people and land for tax and levies (Persia, Qin, Rome's census).
+    T("census", "census and land registers", "count their people and register their land", "rule",
+      ("bureaucracy", "counting"), needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-500,
+      effect="a state holds more people"),
+    # Royal roads and relays of riders (the Persian royal road, the Chinese post).
+    T("post", "royal roads and post", "carry orders by relays of riders", "rule", ("roads", "writing"),
+      needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-550,
+      effect="a state holds more people; rule reaches further"),
+    # Officials chosen by examination (Han China ~130 BCE, fully under the Sui ~605 CE).
+    T("examinations", "examined officials", "choose officials by examination", "rule", ("bureaucracy", "law"),
+      needs=("state",), finds=("kingdom",), rarity=20, crowd=1.0, earth=-130,
+      effect="a state holds more people"),
 )
 
 # Years a technology's methods take to mature: nobody finds it until this long after
@@ -186,7 +203,8 @@ LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copp
        "counting": 2000, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
        "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 1000, "wool": 3000,
        "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300,
-       "raised_fields": 6000, "intercropping": 7000, "seagoing": 2000}
+       "raised_fields": 6000, "intercropping": 7000, "seagoing": 2000,
+       "provinces": 1600, "census": 2000, "post": 1400, "examinations": 2300}
 TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}

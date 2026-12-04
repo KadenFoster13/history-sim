@@ -232,6 +232,11 @@ class SimConfig:
     chiefdom_dissolve: float = 0.1     # a chiefdom whose cohesion falls below this dissolves
     peer_cohesion: float = 0.2          # rival states of one culture build cohesion at this share of a foreign frontier's
     chiefdom_war: float = 0.3           # chiefs go to war this much less readily (they raid)
+    creep_pace: float = 0.5             # between bursts, states take in valuable stateless villages up to this share of the full pace,
+    creep_from: float = 0.4             #   by value: dense farmers + goods + trade + rivalry, from this up (full at 1)
+    creep_density: float = 10.0         #   farmers per km2 that count fully
+    creep_trade: float = 0.5            #   a busy trade route counts this much
+    creep_rival: float = 0.3            #   land a rival state also borders this much
     absorb_rate: float = 0.1           # yearly chance a strong state takes in a stateless village
     absorb_resistance: float = 1.6      # how hard stateless people resist (x square root of people per
                                         # 2,500 km2 at their density)
@@ -254,7 +259,17 @@ class SimConfig:
     crowding_cohesion: float = 0.002    # extra cohesion loss a year for a state whose people all live at what the land feeds
     crowding_from: float = 0.9          #   counted from people at this share of what their land feeds (to 1 at all of it)
     famine_cohesion: float = 3.0        # cohesion lost (as a share of it) per share of a state's people dying of famine
-    overextension_people: float = 20_000_000.0  # ... twice as fast for a state this big, 3x at twice that
+    hold_base: float = 800_000.0        # people a state holds before its size wears it down (x2 cohesion loss there),
+    hold_writing: float = 2.5           #   x these for each step of the ladder of rule its rulers know
+    hold_bureaucracy: float = 3.0
+    hold_law: float = 1.3
+    hold_roads: float = 1.5
+    hold_coinage: float = 1.5
+    hold_provinces: float = 2.0
+    hold_census: float = 1.5
+    hold_post: float = 1.3
+    hold_examinations: float = 1.5
+    post_reach: float = 0.1             # royal roads and post carry rule this much further
     decision_years: int = 10            # rulers weigh war and alliances this often
     war_interval_years: float = 50.0    # typical wait before a clearly stronger state attacks
     war_margin: float = 0.2             # how much stronger (log ratio) a state must feel to attack
@@ -312,8 +327,14 @@ class SimConfig:
     roads_reach: float = 0.5            # ... roads,
     riding_reach: float = 0.2           # ... riders,
     bureaucracy_reach: float = 0.5      # ... officials
-    bureaucracy_hold: float = 4.0       # overextension begins this much later (x (1 + this)) with
-    writing_hold: float = 0.5           # ... bureaucracy and writing
+    floor_writing: float = 0.05         # a quiet heartland's cohesion drifts to a floor (not to 0):
+    floor_bureaucracy: float = 0.10     #   + these for each institution its rulers know,
+    floor_law: float = 0.05
+    floor_roads: float = 0.05
+    floor_faith: float = 0.10           #   + this x the share of its people sharing the rulers' faith,
+    floor_centralised: float = 0.05     #   + up to this for a centralised people,
+    floor_admin: float = 0.05           #   + up to this for an able administrator,
+    floor_max: float = 0.4              #   at most this (chiefdoms: none)
     law_cohesion: float = 0.25          # written law slows cohesion loss by this share,
     monument_cohesion: float = 0.15     # ... monuments by this share
     law_loyalty: float = 0.3            # written law lowers provinces' restlessness by this much
