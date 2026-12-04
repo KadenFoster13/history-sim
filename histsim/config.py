@@ -86,6 +86,8 @@ class SimConfig:
     frontier_floor: float = 0.12        #   times more people than foraging (less: this share of the pace)
     follower_lead: float = 0.1          # pulses, fibre and tree crops spread into foragers' land at this share (farming.STAPLES)
     flood_yield: float = 1.0            # floodplain harvests up to (1 + this) times others (yearly silt)
+    volcanic_yield: float = 0.5         # young volcanic soil (worldgen 1.9 volcanic_soil) counts as this much
+                                        # floodplain for the harvest: fresh ash renews it as silt does (Java, Mexico)
     canal_irrigation: float = 0.0       # canals everywhere, 0..1 (for tests; otherwise canals are dug
                                         # where people know them: the canals technology)
     tsetse_block: float = 0.5           # tsetse above this keeps cattle and horses out

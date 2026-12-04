@@ -473,6 +473,11 @@ class Farming(System):
         self.flood = getattr(world, "floodplain", None)
         self.flood = np.zeros(land.shape, np.float32) if self.flood is None else self.flood.astype(np.float32)
         self.flood = np.where(land, band(self.flood, self.scale), 0).astype(np.float32)   # same width in km
+        # Young volcanic soil: fresh ash renews it as silt does a floodplain (harvest and soil,
+        # not water): Java and Bali, the Basin of Mexico, the Rwandan highlands, Kanto.
+        volcanic = getattr(world, "volcanic_soil", None)
+        self.volcanic = (np.zeros(land.shape, np.float32) if volcanic is None
+                         else np.where(land, np.clip(volcanic, 0, 1), 0).astype(np.float32))
         self.irrigable = getattr(world, "irrigable", None)
         self.irrigable = self.flood if self.irrigable is None else self.irrigable.astype(np.float32)
         self.suit_dry = self.suit.copy()
@@ -680,7 +685,8 @@ class Farming(System):
                          *self._ceiling_inputs(state),
                          np.zeros(1, np.float32) if intensity is None else intensity.ravel(),
                          intensity is not None, self._raided(state, self._cleared_arable(state)).ravel(),
-                         getattr(self, "_flood_now", self.flood).ravel(),
+                         np.maximum(getattr(self, "_flood_now", self.flood),
+                                    cfg.volcanic_yield * self.volcanic).astype(np.float32).ravel(),
                          self.grazing.ravel(), self.fish.ravel(),
                          self.area.ravel(), cfg.farmer_density, cfg.herder_density, cfg.flood_yield,
                          np.ascontiguousarray(mixed, np.float32).ravel(), cfg.fish_density, cfg.fish_intensive,
@@ -861,6 +867,7 @@ class Farming(System):
         worked = (self.ceiling(state) - 1) * intensity / cfg.soil_work_ref
         work = np.where(farmed, np.clip((worked - cfg.soil_work_from) / (1 - cfg.soil_work_from), 0, 1), 0)
         keep = np.clip(getattr(self, "_flood_now", self.flood) / 0.4, 0, 1)            # silt each year
+        keep = np.maximum(keep, self.volcanic)                                          # or fresh ash
         # Mixed farmers dung their fields: farmers who keep cattle, sheep and goats or pigs
         # manured from the start (Neolithic Europe ~5500 BCE, isotopes in charred grain).
         tamed = state.cells["tamed"]
