@@ -81,6 +81,9 @@ class SimConfig:
     coast_corridor: float = 3.0         # ... and along coasts
     pioneer_rate: float = 0.001         # yearly chance per frontier cell on a river or coast that
     pioneer_km: tuple = (50, 300)       #   pioneers settle good land this far ahead
+    sea_pioneer_rate: float = 0.003     # yearly chance per frontier cell on a coast that pioneers set out by boat
+    sea_pioneer_km: tuple = (50, 300)   #   to good coast this far away, on any land mass (the Cardial farmers)
+    sea_pioneer_floor: float = 0.12     #   landing where farming feeds no more than foraging: this share of the pace, and none where it feeds fewer
     crop_exchange_km: float = 500.0     # farmers take up crops kept by farmers this near (contact, trade),
     crop_exchange_rate: float = 0.0005  #   at this yearly chance (x how well it grows there),
     crop_exchange_every: int = 100      #   checked this often (years)

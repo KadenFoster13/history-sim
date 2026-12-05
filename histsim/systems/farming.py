@@ -15,6 +15,8 @@
   * fast along rivers and coasts and over good soil (the first farmers crossed central
     Europe's loess valleys in two or three centuries);
   * by pioneers who settle good river or coast land 50-300 km ahead of the front;
+  * by boat, from the coast of the front to good coast 50-300 km away on any land mass
+    (the Cardial farmers along the Mediterranean, across the Aegean);
   * slowly where foragers live well (rich coasts, lakes, rivers): farming stalls at
     such frontiers, sometimes for a thousand years, until its crops clearly beat
     foraging (as on the edge of northern Europe).
@@ -1091,12 +1093,14 @@ class Farming(System):
         f_start, f_cell, f_near, e_start, e_cell = _all_fronts(
             tamed.ravel(), np.ascontiguousarray(people).ravel(), self._suit_ok, self.corridor.ravel(), self._nbr,
             self.n)
+        self._tamed_ref, self._maturity_ref = tamed, state.cells["maturity"]
         for i in np.flatnonzero(self._present(tamed)):
             here = (tamed & np.uint32(1 << i)) != 0          # where it was before this step
             first = (f_cell[f_start[i]:f_start[i + 1]], f_near[f_start[i]:f_start[i + 1]])
             for r in range(rounds):
                 self._spread(state, i, pace, forage, people, farms_anything, rng, first if r == 0 else None)
             self._pioneers(state, i, here, people, forage, farms_anything, rng, e_cell[e_start[i]:e_start[i + 1]])
+            self._sea_pioneers(state, i, people, forage, farms_anything, rng, e_cell[e_start[i]:e_start[i + 1]])
         # Crops pass between farming peoples by contact and trade (checked every century).
         if cfg.crop_exchange_rate > 0 and state.year - getattr(self, "_exchange_year", -10 ** 9) >= cfg.crop_exchange_every:
             self._exchange_year = state.year
@@ -1291,8 +1295,6 @@ class Farming(System):
         jumps = min(int(rng.poisson(cfg.pioneer_rate * self.scale * self.every * len(sources))), 20)
         if jumps == 0:
             return
-        tamed = state.cells["tamed"]
-        maturity = state.cells["maturity"][i]
         for src in rng.choice(sources, size=jumps):
             r, c = divmod(int(src), w)
             km = rng.uniform(*cfg.pioneer_km)
@@ -1301,19 +1303,72 @@ class Farming(System):
             tc = int(round(c + km * np.cos(angle) / (self.km_per_px * self.cos_lat[r]))) % w
             if not 0 <= tr < h or here[tr, tc] or not people[tr, tc] or not self.corridor[tr, tc]:
                 continue
-            if self.landmass[tr, tc] != self.landmass[r, c] or self.suit[i][tr, tc] < 0.5:
+            if self.landmass[tr, tc] != self.landmass[r, c]:
                 continue
-            mat = maturity[r, c] * 0.95
-            if self.is_crop[i]:
-                mat *= float(self._latitude_fit(cfg, r, tr))
-            if farms_anything[tr, tc]:
-                welcome = 1.0
-            else:
-                ratio = float(self._potential(cfg, i, mat)[tr, tc]) / max(float(forage[tr, tc]), 1e-6)
-                welcome = float(np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1)) * self._lead[i]
-            if rng.random() < welcome * min(1.0, self.arable[tr, tc] / 0.6):   # good land only
-                tamed[tr, tc] |= np.uint32(1 << i)
-                maturity[tr, tc] = mat
+            self._settle(cfg, i, r, c, tr, tc, forage, farms_anything, rng)
+
+    def _settle(self, cfg, i, r, c, tr, tc, forage, farms_anything, rng, floor=None):
+        """Pioneers from cell (r, c) try to settle cell (tr, tc) with species i: good land
+        where it grows, taken up as readily as farming would feed more than foraging."""
+        if self.suit[i][tr, tc] < 0.5:
+            return
+        tamed = self._tamed_ref
+        maturity = self._maturity_ref[i]
+        mat = maturity[r, c] * 0.95
+        if self.is_crop[i]:
+            mat *= float(self._latitude_fit(cfg, r, tr))
+        if farms_anything[tr, tc]:
+            welcome = 1.0
+        else:
+            ratio = float(self._potential(cfg, i, mat)[tr, tc]) / max(float(forage[tr, tc]), 1e-6)
+            if floor is None:
+                floor = cfg.frontier_floor
+            elif ratio < 1:                  # by sea: never where crops feed fewer than foraging
+                floor = 0.0
+            welcome = float(np.clip((ratio - 1) / (cfg.farming_advantage - 1), floor, 1)) * self._lead[i]
+        if rng.random() < welcome * min(1.0, self.arable[tr, tc] / 0.6):   # good land only
+            tamed[tr, tc] |= np.uint32(1 << i)
+            maturity[tr, tc] = mat
+
+    def _sea_pioneers(self, state, i, people, forage, farms_anything, rng, sources):
+        """Pioneers set out by boat from the coast of the front and settle good coast
+        50-300 km away, on any land mass: farming moved along coasts far faster than over
+        land (the Cardial farmers from Italy to Portugal in ~300 years, ~5800-5500 BCE;
+        Neolithic farmers across the Aegean; Austronesians through the islands)."""
+        cfg = state.config
+        if cfg.sea_pioneer_rate <= 0 or not len(sources):
+            return
+        sources = sources[self.coastal.ravel()[sources]]
+        if not len(sources):
+            return
+        jumps = min(int(rng.poisson(cfg.sea_pioneer_rate * self.scale * self.every * len(sources))), 20)
+        if jumps == 0:
+            return
+        if getattr(self, "_coast_tree", None) is None:
+            from scipy.spatial import cKDTree
+            xyz = np.stack(state.world.grid.xyz, axis=-1).reshape(-1, 3)
+            self._coast_cells = np.flatnonzero(self.coastal.ravel())
+            self._coast_tree = cKDTree(xyz[self._coast_cells])
+            self._xyz = xyz
+        lo, hi = (2 * np.sin(np.asarray(cfg.sea_pioneer_km, float) / (2 * 6371.0)))   # chord on the unit sphere
+        h, w = people.shape
+        for src in rng.choice(sources, size=jumps):
+            near = np.asarray(self._coast_tree.query_ball_point(self._xyz[src], hi), np.int64)
+            if not len(near):
+                continue
+            cells = self._coast_cells[near]
+            far = np.linalg.norm(self._xyz[cells] - self._xyz[src], axis=1) >= lo
+            cells = cells[far]
+            if not len(cells):
+                continue
+            t = int(cells[rng.integers(len(cells))])
+            tr, tc = divmod(t, w)
+            r, c = divmod(int(src), w)
+            here = (self._tamed_ref[tr, tc] >> np.uint32(i)) & 1
+            if here or not people[tr, tc]:
+                continue
+            # A boatload can't wear down foragers who eat better than its crops would feed them.
+            self._settle(cfg, i, r, c, tr, tc, forage, farms_anything, rng, floor=cfg.sea_pioneer_floor)
 
     def _domesticate(self, state, i, cell):
         world = state.world
