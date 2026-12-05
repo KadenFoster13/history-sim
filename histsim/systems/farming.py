@@ -581,6 +581,16 @@ class Farming(System):
         self.flood_dry = np.clip((cfg.flood_water_none_aridity - aridity)
                                  / (cfg.flood_water_none_aridity - cfg.flood_water_full_aridity), 0, 1
                                  ).astype(np.float32)
+        # ... and only a flood that comes at the right time: the Nile rises in late summer,
+        # after the harvest, and drains away in time to sow (basins with no canals at all);
+        # the Tigris and Euphrates rise in spring with the crops in the field, so their
+        # flood is kept out and fields are watered by canal (worldgen's flood_summer). An
+        # early flood still lays down silt.
+        timing = getattr(world, "flood_summer", None)
+        if timing is not None and cfg.flood_time_full > cfg.flood_time_none:
+            self.flood_dry = (self.flood_dry * np.clip((timing - cfg.flood_time_none)
+                                                       / (cfg.flood_time_full - cfg.flood_time_none), 0, 1)
+                              ).astype(np.float32)
         # Canals are worth digging where it's dry for the warmth (rain well short of what could
         # evaporate): North China, the Deccan and the Ganges, not cool Russia at 700 mm a year.
         self.dryness = np.clip((cfg.canal_water_none_aridity - aridity)

@@ -130,6 +130,8 @@ class SimConfig:
     soil_recovery: float = 0.01         # yearly recovery toward 1 on land farmed lightly or left
     soil_floor: float = 0.2             # soil health never falls below this
     salt_floor: float = 0.45            # salting stops at this soil health (fallow, barley): yields fall, then hold
+    flood_time_none: float = 0.3        # a flood waters fields (no canals) only if this share of its river's water or more is summer rain,
+    flood_time_full: float = 0.6        #   fully from this share (the Nile ~0.8; the Tigris and Euphrates ~0.27)
     salt_flush_from: float = 0.4        # a flood flushes salt once this share of its river's water is summer rain,
     salt_flush_full: float = 0.7        #   fully from this share (the Nile ~0.8; the Tigris and Euphrates ~0.3)
     manure_keeps_soil: float = 0.8      # share of wear that manure and rotation prevent

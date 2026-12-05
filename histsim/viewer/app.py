@@ -32,7 +32,8 @@ import numpy as np
 from matplotlib.collections import LineCollection
 from matplotlib.widgets import Button, RadioButtons, Slider
 
-from ..analysis.maps import (AGE_COLOURS, AGE_LABELS, BACKGROUNDS, MODE_COLOURS, TOWN_MIN, WAR_RED,
+from ..analysis.maps import (AGE_COLOURS, AGE_LABELS, BACKGROUNDS, GOVERNMENT_COLOURS, LAND_COLOUR, MODE_COLOURS,
+                             TOWN_MIN, TRAIT_COLOURS, WAR_RED,
                              arrival_map, base_map, culture_colours, culture_map, density_map, faith_map, family_map, trait_map, government_map,
                              people_map, state_colours, state_map, technology_map, trade_map)
 from ..core.calendar import label, real_year
@@ -621,6 +622,15 @@ class HistoryViewer:
         elif self.mode in ("Cultures", "Language families"):
             self._swatches(self._group_swatches(layers, tables) + [town],
                            note="related peoples have similar colours" if self.mode == "Cultures" else "")
+        elif self.mode == "Governments":
+            self._swatches([(GOVERNMENT_COLOURS[g], g.capitalize()) for g in GOVERNMENT_COLOURS] + [town])
+        elif self.mode == "Traits":
+            self._swatches([(TRAIT_COLOURS[t], t.capitalize()) for t in TRAIT_COLOURS]
+                           + [(LAND_COLOUR, "Of the land")],
+                           note="a people's strongest trait; fainter = less marked")
+        elif self.mode == "Faiths":
+            self._swatches(self._faith_swatches(layers, tables) + [town],
+                           note="strong = universal faith, pale = temple cult, faint = folk faith")
         else:
             items = self._biome_swatches() if self.background == "biomes" else []
             self._swatches([town] + items)
@@ -683,6 +693,17 @@ class HistoryViewer:
         colours = state_colours(tables)
         return [(tuple(colours[s]), states[s]["name"]) for s in np.argsort(-people[1:])[:n] + 1
                 if people[s] > 0 and states[s]]
+
+    def _faith_swatches(self, layers, tables, n=5):
+        """The faiths with the most followers now, with their map colours."""
+        faith = layers.get("faith")
+        records = tables.get("faiths")
+        if faith is None or not records:
+            return []
+        p = layers.get("population")
+        people = np.bincount(faith.ravel(), weights=p.ravel(), minlength=len(records))[:len(records)]
+        return [(tuple(records[f]["colour"]), records[f]["name"]) for f in np.argsort(-people[1:])[:n] + 1
+                if people[f] > 0 and records[f]]
 
     def _group_swatches(self, layers, tables, n=6):
         """The largest peoples (or language families) with their map colours."""
