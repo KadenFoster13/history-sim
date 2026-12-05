@@ -35,10 +35,18 @@ class StateTests(unittest.TestCase):
         self.assertGreater(circ.max(), 0.5)                  # some farmland is hemmed in
         self.assertEqual(circ[WORLD.ocean].max(), 0)
 
-    def test_no_states_before_towns(self):
+    def test_no_states_before_ranking(self):
         sim = Simulation(WORLD, seed=1, systems=default_systems())
-        sim.run(4000)
+        sim.run(3000)                    # farming begins ~600: ranks take millennia to grow
         self.assertEqual(sim.state.stats["states"], 0)
+        sim.run(4500)
+        st = sim.state
+        rank = st.cells["ranking"]
+        self.assertTrue(((rank >= 0) & (rank <= 1)).all())
+        self.assertEqual(rank[st.cells["population"] <= 0].max(), 0)
+        for rec in st.tables["states"][1:]:    # chiefs rose only among ranked people
+            if rec is not None and rec["ended"] is None and not rec.get("nomadic"):
+                self.assertGreater(rank.flat[rec["capital"]], 0.3)
 
     def test_wars_are_recorded(self):
         wars = SIM.state.tables["wars"]

@@ -1,7 +1,13 @@
 """States: chiefdoms, city-states, kingdoms and empires; territory, war, peace and breakup.
 
-Formation   where towns have grown among farmers (or farmers crowd the land), a chief may
-            rise and found a chiefdom; dense herders may form a confederation of their own. Farmland
+Ranking     (from 0.26) each place's social ranking (0 = equal households, 1 = hereditary
+            chiefs) moves toward the pressure of its way of life: land filling up and densely
+            peopled, with a surplus that keeps (grain, herds; less for roots and tree crops),
+            towns, and trade passing through; more on hemmed-in land. It fades slowly when the
+            pressure eases, and neighbours of the same culture take on part of it (settlers
+            carry their homeland's ranks; villages copy their neighbours' chiefs).
+Formation   where ranking has grown and towns have grown among farmers (or farmers crowd the
+            land), a chief may rise and found a chiefdom; dense herders may form a confederation of their own. Farmland
             hemmed in by desert, mountains or sea forms states sooner and more often
             (Carneiro's circumscription: losers have nowhere to flee, so wars end in
             subjects and tribute, not migration - the Nile, Mesopotamia, coastal Peru).
@@ -118,7 +124,7 @@ def _absorb_kernel(own, pop, local, area, worth, expanding, creep, cell_count, f
             continue
         best_owner[i] = bo
         density = pop[i] / max(area[i], 1e-6)
-        ratio = bl / (resistance * np.sqrt(max(density, 1e-3) * 2500))
+        ratio = bl / (resistance[i] * np.sqrt(max(density, 1e-3) * 2500))
         way = worth[i] * expanding[bo] + creep[i]
         hold = 0
         for k in range(nbr8.shape[0]):
@@ -214,6 +220,7 @@ class States(System):
         self.river_defence = (cfg.river_defence * river).astype(np.float32)
 
         state.add_layer("state", np.uint16, record="changes")
+        state.add_layer("ranking", np.float32, record="snapshot")
         state.add_layer("state_distance", np.float32, fill=np.inf, record="none")
         state.tables["states"] = self.records = [None]
         state.tables["wars"] = []
@@ -391,6 +398,7 @@ class States(System):
         self._summary(state)
         self._update_cohesion(state)
         self._nomads(state)
+        self._ranking(state)
         self._form(state)
         self._refresh_new(state)
         rounds = rounds_for(self.scale)         # fronts cross more cells on fine maps
@@ -497,6 +505,11 @@ class States(System):
             loss = loss * g_loss
             floor = floor + g_floor
         floor = np.where(self.chief[:n], 0.0, np.clip(floor, 0, cfg.floor_max))
+        # Ranked lineages hold chiefs in place: among a ranked people the chiefly line endures
+        # (Polynesian and Javanese chiefdoms lasted centuries), chiefdoms included.
+        if cfg.floor_rank > 0 and "ranking" in state.cells:
+            ranked = np.bincount(own.ravel(), weights=(pop * state.cells["ranking"]).ravel(), minlength=n)[:n]
+            floor = np.maximum(floor, cfg.floor_rank * ranked / np.maximum(self.people, 1e-9))
         floor = floor / overextension          # beyond what its institutions hold, the floor sinks
         da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * (a - floor))
         # Secular cycles (Turchin): long crowding on the land - people at what it feeds, land
@@ -766,6 +779,8 @@ class States(System):
         circ = self.circumscribed
         delay = cfg.state_delay_years * (1 - cfg.circumscription_sooner * circ)
         old_farming = (since > -(2 ** 31)) & (state.year - since >= delay) if since is not None else True
+        if cfg.rank_chief > 0:            # chiefs rise where ranking has grown, not after a set wait
+            old_farming = (since > -(2 ** 31)) & (state.cells["ranking"] >= cfg.rank_chief)
         if size is not None:
             towns = (size >= cfg.state_town_min) & (own == 0) & old_farming
             if towns.any():
@@ -791,6 +806,48 @@ class States(System):
             sid = self._found(state, cell, radius=max(1, round(2 / self.scale)))
             if sid is not None:
                 self.records[sid]["nomadic"] = True
+
+    def ranking_pressure(self, state):
+        """0..~1.5 per cell: what pushes a people toward ranks and chiefs (see the module notes)."""
+        cfg = state.config
+        pop = state.cells["population"]
+        mode = state.cells["subsistence"]
+        cap = state.cells["capacity"]
+        filling = np.clip(pop / np.maximum(cap, 1e-6), 0, 1)
+        dense = np.clip(pop / np.maximum(self.area, 1e-6) / cfg.rank_density, 0, 1)
+        store = np.ones(pop.shape, np.float32)
+        farming = state.tables.get("farming")
+        if farming is not None and hasattr(farming, "storable_share"):
+            store = np.where(mode == FARMING, farming.storable_share(state), 1.0)
+        store = np.where(mode == FORAGING, cfg.rank_foragers, store)
+        size = state.cells.get("settlement")
+        town = np.clip(size / cfg.rank_town, 0, 1) if size is not None else 0.0
+        trade = state.tables.get("trade")
+        busy = trade.busy(state) if trade is not None and hasattr(trade, "busy") else 0.0
+        p = store * (filling * dense + cfg.rank_town_weight * town + cfg.rank_trade_weight * busy)
+        p = p * (1 + cfg.rank_circumscription * self.circumscribed)
+        return np.where(pop > 0, p, 0.0).astype(np.float32)
+
+    def _ranking(self, state):
+        """Ranking moves toward the pressure (rising over ~`rank_years`, fading over
+        ~`rank_fade_years`) and passes to neighbours of the same culture (x `rank_carry`)."""
+        cfg = state.config
+        r = state.cells["ranking"]
+        pop = state.cells["population"]
+        p = self.ranking_pressure(state)
+        dt = self.every
+        up = 1 - np.exp(-dt / cfg.rank_years)
+        down = 1 - np.exp(-dt / cfg.rank_fade_years)
+        r += np.where(p > r, (p - r) * up, (p - r) * down)
+        cult = state.cells.get("culture")
+        if cfg.rank_carry > 0:
+            nb = np.zeros_like(r)
+            for dy, dx in DIRECTIONS4:
+                same = shift(cult, dy, dx) == cult if cult is not None else True
+                np.maximum(nb, np.where(same, shift(r, dy, dx), 0), out=nb)
+            np.maximum(r, cfg.rank_carry * nb, out=r)
+        r[pop <= 0] = 0
+        np.clip(r, 0, 1, out=r)
 
     def _found(self, state, cell, radius, culture=None, parent=None, cells=None, cohesion=None):
         """A new state with its capital at `cell`, holding the stateless people around it
@@ -896,7 +953,7 @@ class States(System):
         # For each stateless village: the strongest neighbouring state, and the chance it
         # takes the village in (compiled, cell by cell):
         # - resistance grows with how many people live there per km2 (the same at any map
-        #   resolution);
+        #   resolution), and falls with their ranking (`rank_absorb`);
         # - land is taken in for what it is worth (farmers to tax), by states eager to grow:
         #   sparse foragers' and herders' land, tundra, desert and deep forest stay outside;
         # - borders fill in rather than reach out: a village half surrounded by a state joins
@@ -908,8 +965,12 @@ class States(System):
         best_owner = np.zeros_like(own)
         chance = np.zeros(own.shape)
         nbr8 = self._nbr8(own.shape)
+        # Ranked villages resist less: their headmen can be bound as tributaries (by gifts,
+        # marriages, feasts and fear) where equal households would scatter or fight.
+        resistance = cfg.absorb_resistance * (1 - cfg.rank_absorb * state.cells["ranking"])
         _absorb_kernel(own.ravel(), pop.ravel(), self.local.ravel(), self.area.ravel(), self.worth.ravel(),
-                       expanding, creep.ravel(), self.cell_count, cells_for(4, self.scale), nbr8, cfg.absorb_resistance,
+                       expanding, creep.ravel(), self.cell_count, cells_for(4, self.scale), nbr8,
+                       resistance.ravel().astype(np.float64),
                        cfg.absorb_rate / (self.scale * rounds) * dt, best_owner.ravel(), chance.ravel())
         take = hits(self.rng, free & (best_owner > 0), chance)
         if take.any():

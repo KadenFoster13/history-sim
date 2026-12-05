@@ -206,6 +206,17 @@ class SimConfig:
     state_town_min: float = 2000.0      # a town this big may become a chiefdom's seat
     state_formation_rate: float = 0.008 # yearly chance per stateless town (more for bigger towns)
     state_delay_years: float = 4000.0   # ... once farming there is this old (chiefs need surplus, time)
+    rank_chief: float = 0.5             # chiefs rise where social ranking (0..1) reaches this (0: wait state_delay_years instead)
+    rank_years: float = 1000.0          # ranking rises toward its pressure over about this many years,
+    rank_fade_years: float = 3000.0     # ... and fades over this many when the pressure eases
+    rank_density: float = 3.0           # pressure: land filling up x people per km2 (full at this),
+    rank_town_weight: float = 0.3       #   + this x town size (full at rank_town),
+    rank_town: float = 5000.0
+    rank_trade_weight: float = 0.3      #   + this x how busy its trade is,
+    rank_foragers: float = 0.5          #   x the share of food that keeps (foragers: this),
+    rank_circumscription: float = 0.5   #   x (1 + this on hemmed-in land)
+    rank_absorb: float = 0.6            # stateless villages resist a state's pull x (1 - this x their ranking)
+    rank_carry: float = 0.8             # neighbours of one culture take on this share of a place's ranking
     chief_density: float = 1.5          # stateless farmers this dense (per km2) may also form a chiefdom
     chief_rate: float = 0.0005          # ... with this yearly chance per ~50 km cell
     circumscription_states: float = 4.0 # hemmed-in farmland (by desert, mountains, sea) forms states (1 + this)x as often
@@ -398,6 +409,7 @@ class SimConfig:
     floor_centralised: float = 0.05     #   + up to this for a centralised people,
     floor_admin: float = 0.05           #   + up to this for an able administrator,
     floor_max: float = 0.4              #   at most this (chiefdoms: none)
+    floor_rank: float = 0.0             # any state's floor is at least this x its people's ranking (chiefdoms too)
     law_cohesion: float = 0.25          # written law slows cohesion loss by this share,
     monument_cohesion: float = 0.15     # ... monuments by this share
     law_loyalty: float = 0.3            # written law lowers provinces' restlessness by this much
