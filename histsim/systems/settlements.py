@@ -37,6 +37,7 @@ from worldgen.hydrology import cell_river_flow
 from worldgen.noise import Perlin3, fbm
 
 from ..core.simulation import System
+from .geo import coast as geo_coast
 from .geo import cell_area_km2, cell_scale, touches
 from .population import FARMING, HERDING
 
@@ -59,7 +60,7 @@ class Settlements(System):
         flow = cell_river_flow(world)
         river = land & (flow > 300)
         big_river = land & (flow > 3000)
-        coast = land & touches(world.ocean)
+        coast = land & geo_coast(world)
         lake = land & touches(world.lake)
         noise = np.exp(0.35 * fbm(Perlin3(world.cfg.seed * 7919 + state.seed * 17 + 9090), world.grid.xyz, 20, 2))
         self.site = ((1 + cfg.river_site * river + cfg.river_site * big_river + cfg.coast_site * coast

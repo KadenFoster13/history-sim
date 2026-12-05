@@ -44,6 +44,7 @@ from worldgen.generator import distance_to
 from ..core.calendar import label
 from ..core.rng import draws_at, hits
 from ..core.simulation import System
+from .geo import coast as geo_coast
 from .geo import DIRECTIONS4, band, cell_area_km2, cell_scale, neighbour_count, neighbour_index, rounds_for, touches
 from .population import FARMING, FORAGING, HERDING, OPENNESS, _by_biome
 
@@ -528,7 +529,7 @@ class Farming(System):
         from .geo import touches
         flow = cell_river_flow(world)
         river = band(np.clip(np.log10(np.maximum(flow, 1) / 100) / 1.5, 0, 1), self.scale)  # 100 m3/s -> 0, ~3,000 -> 1
-        coast = np.where(land, band(touches(world.ocean), self.scale), 0)
+        coast = np.where(land, band(geo_coast(world), self.scale), 0)
         self.corridor = (river > 0.2 / max(self.scale, 1)) | (coast > 0)
         self.coastal = coast > 0
         patchy = np.exp(0.8 * fbm(Perlin3(world.cfg.seed * 7919 + state.seed * 31 + 271828), world.grid.xyz, 8, 3))

@@ -26,6 +26,7 @@ from scipy.ndimage import maximum_filter
 
 from ..core.simulation import System
 from ..tech import INDEX, NEEDS, TECHS
+from .geo import coast as geo_coast
 from .geo import DIRECTIONS4, cell_scale, great_circle_km, rounds_for, touches
 from .population import FARMING
 from .settlements import _box
@@ -59,7 +60,7 @@ class Technology(System):
         # neighbours too (knowledge went by boat: Korea to Japan, Sumatra to Java, Britain to
         # France, the Aegean islands), pairs (a, b) meaning a hears from b.
         from scipy.spatial import cKDTree
-        coast = (land & touches(world.ocean)).ravel()
+        coast = (land & geo_coast(world)).ravel()
         cells = np.flatnonzero(coast)
         self.sea_a = self.sea_b = np.zeros(0, np.int64)
         if len(cells) > 1 and cfg.tech_sea_km > 0:
@@ -91,7 +92,7 @@ class Technology(System):
         # Fixed needs: water, hills, ore and river land within reach.
         river = cell_river_flow(world) > 1000
         static = {
-            "water": land & (touches(world.ocean) | river),
+            "water": land & (geo_coast(world) | river),
             "hills": land & (world.slope_m_per_km > 8),
             "copper_near": self._near(world.copper > 0.15, cfg.copper_reach_km),
             "tin_near": self._near(world.tin > 0.02, cfg.tin_reach_km),

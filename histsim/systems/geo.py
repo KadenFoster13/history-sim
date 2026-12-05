@@ -80,6 +80,19 @@ def touches(mask):
     return neighbour_count(mask) > 0
 
 
+def strait(world):
+    """Land cells a sea strait narrower than a cell runs through (worldgen 1.9.2
+    `strait_km`: the Bosporus, the Dardanelles, Gibraltar, Bab-el-Mandeb): ships sail
+    through them and people cross them as they would a great river."""
+    km = getattr(world, "strait_km", None)
+    return np.zeros(world.ocean.shape, bool) if km is None else (km > 0) & ~world.ocean
+
+
+def coast(world):
+    """Land on the sea: beside it, or with a strait running through it."""
+    return (~world.ocean & ~world.lake) & (touches(world.ocean) | strait(world))
+
+
 def land_now(world, sea_level_m):
     """Dry land at a given sea level: today's land plus shallow sea exposed when the sea is lower."""
     land = ~world.ocean & ~world.lake

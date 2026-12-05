@@ -61,6 +61,7 @@ from ..agents import Neighbour, Situation, StateAI
 from ..core.calendar import real_label
 from ..core.rng import draws_at, hits
 from ..core.simulation import System
+from .geo import strait as geo_strait
 from .geo import (DIRECTIONS4, ShelfSource, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
                   great_circle_km, land_now)
 from .government import title_of
@@ -213,7 +214,7 @@ class States(System):
         ever_land = land_now(world, cfg.glacial_sea_level_m) | (~world.ocean & ~world.lake)
         self.graph, self.edges = cell_graph(world, self.cost, ever_land)
         self.circumscribed = self._circumscription(state)
-        river = (cell_river_flow(world) > 1000) & ~world.ocean
+        river = ((cell_river_flow(world) > 1000) | geo_strait(world)) & ~world.ocean   # a strait defends like a great river
         self.defence = (cfg.hill_defence * np.clip(slope / 30, 0, 1.5) + cfg.river_defence * river).astype(np.float32)
         # Hills cover a whole cell; a river line, walls or a capital only a ~50 km core of it.
         self.hill_defence = (cfg.hill_defence * np.clip(slope / 30, 0, 1.5)).astype(np.float32)

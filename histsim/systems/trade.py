@@ -41,6 +41,8 @@ from .geo import shift
 from worldgen.hydrology import cell_river_flow
 
 from ..core.simulation import System
+from .geo import coast as geo_coast
+from .geo import strait as geo_strait
 from .geo import DIRECTIONS4, cell_scale, great_circle_km, touches
 from .population import FARMING, HERDING, TRAVEL, _by_biome
 
@@ -93,10 +95,11 @@ class Trade(System):
         if gold is not None and silver is not None:
             dear = np.maximum(dear, np.clip(gold + silver, 0, 1))
         to_dear = distance_transform_edt(~(land & (dear >= cfg.port_goods))) * kpp0
-        self.port_site = (land & touches(world.ocean) & (to_dear <= cfg.port_reach_km)).ravel()
+        self.port_site = (land & geo_coast(world) & (to_dear <= cfg.port_reach_km)).ravel()
         self.base = np.where(land, _by_biome(world.biome, TRAVEL, 1.5) * (1 + world.slope_m_per_km / 40), 1.0
                              ).astype(np.float32)
         self.river = land & (cell_river_flow(world) > 1000)
+        self.strait = geo_strait(world)             # ships sail through straits narrower than a cell
         lat = np.abs(world.grid.lat)
         self.tropic = np.clip((30 - lat) / 10, 0, 1).astype(np.float32)
         from worldgen import SPECIES
@@ -233,6 +236,9 @@ class Trade(System):
                 cost = np.where(land & has("roads") & (own.ravel() > 0), cost * (1 - cfg.roads_saving), cost)
             sail = has("sailing")
             cost = np.where(self.river.ravel() & sail, np.minimum(cost, cfg.river_cost), cost)
+            # A strait narrower than a cell (the Bosporus): sailed as coastal water.
+            strait = self.strait.ravel()
+            cost = np.where(strait, np.minimum(cost, np.where(sail, cfg.sea_cost_sail, cfg.sea_cost)), cost)
             # Coastal waters: by sail where the shore's people sail, else paddling.
             sail_grid = sail.reshape(state.shape)
             shore = np.zeros(state.shape, bool)
@@ -289,7 +295,7 @@ class Trade(System):
         size = state.cells.get("settlement")
         if size is not None:
             out["crafts"] = size / 1e4
-        water = self.river | touches(self.world.ocean)
+        water = self.river | geo_coast(self.world)
         out["grain"] = np.where((mode == FARMING) & water, pop / 1e5, 0.0)
         return out
 
