@@ -407,6 +407,10 @@ class SimConfig:
     # --------------------------------------------------------- trade (systems/trade.py)
     trade_every: int = 50               # trade routes are worked out every this many years
     trade_town_min: float = 2_000.0     # places this big trade (and are the ends of routes)
+    port_goods: float = 0.1             # ports of call: coasts near this much spices, incense or gold/silver,
+    port_reach_km: float = 300.0        # ... within this many km of it,
+    port_people: float = 1_000.0        # ... with this many farmers in the cell (0: no ports of call)
+    port_size: float = 500.0            # ... trade as a place this big
     trade_link_cost: float = 600.0      # a town's own trading area: this far (km x travel cost)
     trade_reach: float = 3_000.0        # towns trade with others up to this far along the routes
     trade_near: float = 50.0            # (distances below this count as this, for the gravity rule)

@@ -14,6 +14,12 @@ Every `trade_every` years, once towns have grown:
              them within `goods_reach` (bronze can be made far from tin, as on Earth).
   knowledge  each link carries what one end knows to the other (much faster than
              overland: systems/technology.py reads `offer`).
+  ports      (from 0.25) a coastal cell within `port_reach_km` of the sources of the dearest goods
+             (spices, incense, gold and silver) with `port_people` farmers or more, within
+             `merchant_reach` of a trading town, is a port of call: it trades as a place of
+             `port_size` people even with no town of its own, since merchants
+             sailed to the sources of dear goods however small the harbour (Java, Sumatra,
+             the Moluccas, the Swahili and incense coasts).
   towns      towns on busy routes grow (crossroads, river ports, coasts) and can be fed more.
   goods      (from 0.15) valuable goods flow from where they come from to the towns that want
              them, on top of the gravity flows: spices, incense, ivory, furs, amber, gold and
@@ -75,6 +81,19 @@ class Trade(System):
         self.open_sea = sea & ~coast_sea & (dist * kpp0 <= cfg.open_sea_km)
         self.open_shore = (ri * w + ci).ravel()          # each sea cell's nearest land cell
         self.mask = land | coast_sea | self.open_sea
+        # Ports of call: coasts at or next to the sources of the dearest goods (spices,
+        # incense, gold and silver) or a short sail from them (`port_reach_km`: Java beside
+        # Sumatra's pepper). Merchants sail to them however small the harbour.
+        dear = np.zeros(land.shape, np.float32)
+        for g in ("spices", "incense"):
+            layer = getattr(world, g, None)
+            if layer is not None:
+                dear = np.maximum(dear, layer)
+        gold, silver = getattr(world, "gold", None), getattr(world, "silver", None)
+        if gold is not None and silver is not None:
+            dear = np.maximum(dear, np.clip(gold + silver, 0, 1))
+        to_dear = distance_transform_edt(~(land & (dear >= cfg.port_goods))) * kpp0
+        self.port_site = (land & touches(world.ocean) & (to_dear <= cfg.port_reach_km)).ravel()
         self.base = np.where(land, _by_biome(world.biome, TRAVEL, 1.5) * (1 + world.slope_m_per_km / 40), 1.0
                              ).astype(np.float32)
         self.river = land & (cell_river_flow(world) > 1000)
@@ -108,8 +127,8 @@ class Trade(System):
         size = state.cells.get("settlement")
         if size is None:
             return
-        towns = np.flatnonzero((size.ravel() >= cfg.trade_town_min) & self.mask.ravel())
-        if len(towns) < 2:
+        real = np.flatnonzero((size.ravel() >= cfg.trade_town_min) & self.mask.ravel())
+        if len(real) < 2:
             return
         tech = state.cells.get("tech")
         cost = self._costs(state, tech)
@@ -117,6 +136,17 @@ class Trade(System):
         graph = coo_matrix((np.concatenate([wt, wt]), (np.concatenate([self.ea, self.eb]),
                                                       np.concatenate([self.eb, self.ea]))),
                            shape=(self.n, self.n)).tocsr()
+        towns = real
+        if cfg.port_people > 0:
+            pop = state.cells["population"].ravel()
+            port = self.port_site & (pop >= cfg.port_people) & (state.cells["subsistence"].ravel() == FARMING)
+            port[real] = False
+            if port.any():           # only where merchants from a town come calling
+                reach = dijkstra(graph, directed=False, indices=real, min_only=True, limit=cfg.merchant_reach)
+                port &= np.isfinite(reach)
+                towns = np.union1d(real, np.flatnonzero(port))
+        else:
+            port = np.zeros(self.n, bool)
         dist, pred, src = dijkstra(graph, directed=False, indices=towns, min_only=True,
                                    return_predecessors=True, limit=cfg.trade_link_cost)
         # Links: where two towns' lands meet, the cheapest crossing.
@@ -145,7 +175,7 @@ class Trade(System):
                              (np.concatenate([link_a, link_b]), np.concatenate([link_b, link_a]))),
                             shape=(nt, nt)).tocsr()
         tdist, tpred = dijkstra(tgraph, directed=False, return_predecessors=True, limit=cfg.trade_reach)
-        people = size.ravel()[towns].astype(np.float64) / 1e4
+        people = np.maximum(size.ravel()[towns], np.where(port[towns], cfg.port_size, 0.0)).astype(np.float64) / 1e4
         naming = state.tables.get("naming")
         if naming is not None and hasattr(naming, "trait_of"):   # merchant peoples trade more
             merc = naming.trait_of("mercantile", state.cells["culture"].ravel()[towns])
