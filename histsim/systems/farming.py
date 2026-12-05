@@ -1331,10 +1331,12 @@ class Farming(System):
             maturity[tr, tc] = mat
 
     def _sea_pioneers(self, state, i, people, forage, farms_anything, rng, sources):
-        """Pioneers set out by boat from the coast of the front and settle good coast
+        """Pioneers set out by boat from the coast of the front and settle open coast
         50-300 km away, on any land mass: farming moved along coasts far faster than over
         land (the Cardial farmers from Italy to Portugal in ~300 years, ~5800-5500 BCE;
-        Neolithic farmers across the Aegean; Austronesians through the islands)."""
+        Neolithic farmers across the Aegean; Austronesians through the islands). They
+        make for coast with people where the species grows and isn't kept yet: land to
+        take, not farmed villages."""
         cfg = state.config
         if cfg.sea_pioneer_rate <= 0 or not len(sources):
             return
@@ -1352,20 +1354,24 @@ class Farming(System):
             self._xyz = xyz
         lo, hi = (2 * np.sin(np.asarray(cfg.sea_pioneer_km, float) / (2 * 6371.0)))   # chord on the unit sphere
         h, w = people.shape
+        cc = self._coast_cells
+        open_coast = ((((self._tamed_ref.ravel()[cc] >> np.uint32(i)) & 1) == 0) & people.ravel()[cc]
+                      & (self.suit[i].ravel()[cc] >= 0.5))
+        if not open_coast.any():
+            return
         for src in rng.choice(sources, size=jumps):
             near = np.asarray(self._coast_tree.query_ball_point(self._xyz[src], hi), np.int64)
+            near = near[open_coast[near]] if len(near) else near
             if not len(near):
                 continue
-            cells = self._coast_cells[near]
-            far = np.linalg.norm(self._xyz[cells] - self._xyz[src], axis=1) >= lo
-            cells = cells[far]
+            cells = cc[near]
+            cells = cells[np.linalg.norm(self._xyz[cells] - self._xyz[src], axis=1) >= lo]
             if not len(cells):
                 continue
             t = int(cells[rng.integers(len(cells))])
             tr, tc = divmod(t, w)
             r, c = divmod(int(src), w)
-            here = (self._tamed_ref[tr, tc] >> np.uint32(i)) & 1
-            if here or not people[tr, tc]:
+            if (self._tamed_ref[tr, tc] >> np.uint32(i)) & 1:      # settled earlier this step
                 continue
             # A boatload can't wear down foragers who eat better than its crops would feed them.
             self._settle(cfg, i, r, c, tr, tc, forage, farms_anything, rng, floor=cfg.sea_pioneer_floor)
