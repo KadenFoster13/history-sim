@@ -108,7 +108,7 @@ _NEIGHBOURS8 = {}
 
 
 @njit(cache=True, parallel=True)
-def _absorb_kernel(own, pop, local, area, worth, expanding, creep, cell_count, few_cells, nbr8, resistance, rate,
+def _absorb_kernel(own, pop, local, area, worth, expanding, room, creep, cell_count, few_cells, nbr8, resistance, rate,
                    best_owner, chance):
     for i in prange(own.shape[0]):
         if own[i] != 0 or not pop[i] > 0:
@@ -125,7 +125,7 @@ def _absorb_kernel(own, pop, local, area, worth, expanding, creep, cell_count, f
         best_owner[i] = bo
         density = pop[i] / max(area[i], 1e-6)
         ratio = bl / (resistance[i] * np.sqrt(max(density, 1e-3) * 2500))
-        way = worth[i] * expanding[bo] + creep[i]
+        way = (worth[i] * expanding[bo] + creep[i]) * room[bo]
         hold = 0
         for k in range(nbr8.shape[0]):
             if own[nbr8[k, i]] == bo:
@@ -469,6 +469,12 @@ class States(System):
         ids = np.arange(n)
         if rulers is not None:   # an able administrator holds a big realm together
             hold = hold * rulers.factor("administration", ids, cfg.ruler_admin)
+        # A chief holds only so many villages without officials: beyond `hold_chief` people a
+        # chiefdom's hold wears away fast and most split or dissolve before they grow into
+        # kingdoms (chiefly cycling); only a rare one, pressed together on a frontier or under
+        # an able chief, breaks through.
+        chief = self.chief[:n] if len(self.chief) >= n else np.zeros(n, bool)
+        hold = np.where(chief, np.minimum(hold, cfg.hold_chief), hold)
         overextension = 1 + self.people / hold
         # Written law and great monuments slow the loss; chiefs' authority fades fast.
         loss = cfg.cohesion_loss * (1 - cfg.law_cohesion * k["law"] - cfg.monument_cohesion * k["monuments"])
@@ -968,8 +974,13 @@ class States(System):
         # Ranked villages resist less: their headmen can be bound as tributaries (by gifts,
         # marriages, feasts and fear) where equal households would scatter or fight.
         resistance = cfg.absorb_resistance * (1 - cfg.rank_absorb * state.cells["ranking"])
+        # A chief takes in only as many villages as he can hold (`hold_chief`): beyond that a
+        # chiefdom grows only by war, as paramount chiefdoms did (Carneiro).
+        room = np.ones(n)
+        chief = self.chief[:n] if len(self.chief) >= n else np.zeros(n, bool)
+        room[:len(chief)] = np.where(chief, np.clip(1 - self.people[:len(chief)] / cfg.hold_chief, 0, 1), 1.0)
         _absorb_kernel(own.ravel(), pop.ravel(), self.local.ravel(), self.area.ravel(), self.worth.ravel(),
-                       expanding, creep.ravel(), self.cell_count, cells_for(4, self.scale), nbr8,
+                       expanding, room, creep.ravel(), self.cell_count, cells_for(4, self.scale), nbr8,
                        resistance.ravel().astype(np.float64),
                        cfg.absorb_rate / (self.scale * rounds) * dt, best_owner.ravel(), chance.ravel())
         take = hits(self.rng, free & (best_owner > 0), chance)

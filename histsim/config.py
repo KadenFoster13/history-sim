@@ -280,6 +280,7 @@ class SimConfig:
     crowding_from: float = 0.9          #   counted from people at this share of what their land feeds (to 1 at all of it)
     famine_cohesion: float = 3.0        # cohesion lost (as a share of it) per share of a state's people dying of famine
     hold_base: float = 800_000.0        # people a state holds before its size wears it down (x2 cohesion loss there),
+    hold_chief: float = 100_000.0       # ... a chiefdom at most this many (a chief's span of control)
     hold_writing: float = 2.5           #   x these for each step of the ladder of rule its rulers know
     hold_bureaucracy: float = 3.0
     hold_law: float = 1.3
