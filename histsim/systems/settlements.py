@@ -13,11 +13,19 @@ hinterland's people; towns grow and decline gradually, and an established town k
 advantage over newcomers (incumbency). Townspeople are fed by the hinterland, so a town
 adds to what its cell can feed.
 
-No place grows beyond what can be brought to it to eat (`feed_limit`): a few tens of
-thousands where food comes on foot and by donkey, more on a navigable river or coast, and
-more again with canals, sailing, roads, writing, officials and coinage. So the first
-cities stay at tens of thousands and the great capitals come with the states able to feed
-them (Uruk ~40-80,000; Rome, fed by sea, ~1 million).
+No place grows beyond what can be brought to it to eat (0.31). Farmers grow more than they
+eat (`surplus_share`, more as farming intensifies), and each farm's surplus goes to the town
+it reaches most cheaply by freight: overland most of it is eaten on the way within a few
+hundred km, by river and sea far less (`grain_reach`, trade.freight_graph). Only part of it
+is gathered (`collect_*`): little by villages' chiefs and temples, more as ranking grows, within a state, with
+writing, officials and coinage. A region's main place eats `central_place_share` of what is
+gathered. A state's capital also takes `tribute` (x cohesion) of what its other towns
+gather, carried along the chain of towns whose lands meet (provincial granaries to the
+capital), less what is eaten on the way: Rome fed by Egypt's grain, Chang'an and Kaifeng by
+the canals' tax grain. A city of `grain_city` people or more with more reason to grow than
+food buys other towns' spare grain the same way, more readily with coinage (Athens on Black
+Sea grain, Flanders on the Baltic's). So the first cities stay small, and the great cities
+are capitals and ports on cheap water routes into rich farmland.
 
 Around each central place the rest of a region's townspeople live in a ladder of smaller
 towns (rank-size: about ten times as many places above each tenfold-smaller size). Those
@@ -29,6 +37,8 @@ largest place in each cell, and `settlement_id` which named place it is.
 """
 import numpy as np
 from numba import njit, prange
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import dijkstra
 from worldgen import BIOME_ID
 from worldgen.generator import smoothstep
 
@@ -90,6 +100,14 @@ class Settlements(System):
         self._first_town = self._first_city = False
         self._largest = None
         self._largest_event_year = -10 ** 9
+        self._shed = None                          # (cells, their town, share that arrives) by freight
+        self._nodes = np.zeros(0, np.int64)        # the towns (cells) whose lands were worked out
+        self._node_of = np.full(land.size, -1, np.int64)
+        self._tgraph = None                        # freight costs between towns whose lands meet
+        self._cap_dist = {}                        # a capital's node -> freight cost to each town
+        self._shed_year = None
+        self._is_source = np.zeros(land.size, bool)
+        self.fed = np.zeros(land.shape, np.float32)   # food reaching each main place (people it feeds)
         self._stats(state)
 
     # ----------------------------------------------------------------- step
@@ -134,11 +152,20 @@ class Settlements(System):
         # people farm roots, tubers and tree crops (dug or picked as needed, quick to rot),
         # far fewer live in towns (highland New Guinea: dense farmers, no towns).
         farming = state.tables.get("farming")
+        keep = 1.0
         if farming is not None and hasattr(farming, "storable_share"):
             keep = cfg.unstorable_towns + (1 - cfg.unstorable_towns) * farming.storable_share(state)
             share *= keep
             score *= keep
         centre = _centres(score, 2 * r)            # hinterlands that touch, not overlap
+        # The food that can feed townspeople: farmers' surplus (more where farming is
+        # intensive), what keeps of it, carried to each farm's nearest town by freight.
+        intensity = state.cells.get("intensity")
+        rate = cfg.surplus_share + (cfg.surplus_intensive * intensity if intensity is not None else 0.0)
+        surplus = rate * np.maximum(farm_pop - size, 0) * keep
+        gathered = self._collection(state) * self._food(state, surplus, centre, r)
+        kept, tribute = self._tribute(state, gathered)
+        self.fed = (cfg.central_place_share * kept + tribute).astype(np.float32)
         quality = np.clip(site / self.site_mean, 0.5, 2.5)
         target = np.where(centre, cfg.central_place_share * share * hinter * quality, 0)
         # A town can't outgrow the people around it for long: its own townspeople plus the
@@ -156,33 +183,168 @@ class Settlements(System):
                 around = _box(people, k, np.add) - town_people
                 nearby = town_people + around * (1 / self.scale ** 2 - 1) / ((2 * k + 1) ** 2 - 1)
         target = np.minimum(target, 0.9 * nearby + target * 0.1)
-        limit = self.feed_limit(state)
-        self._capitals(state, target, dt, limit)
-        target = np.minimum(target, limit)
-        self._small_towns(state, share, farm_pop, limit)
+        draw = self._capital_draw(state, target.shape)
+        self.fed = (self.fed + self._buy(state, target + draw, self.fed)).astype(np.float32)
+        self._capitals(state, target, dt, self.fed, draw)
+        want = float(target.sum())
+        target = np.minimum(target, self.fed)
+        # Share of the main places' reason to grow that their food can't feed.
+        self._short = 1 - float(target.sum()) / want if want > 0 else 0.0
+        # Smaller towns: up to half the size of their area's main place.
+        self._small_towns(state, share, farm_pop, _box_max(target, 2 * r))
+        # More people than food: hunger and flight empty a place within a generation
+        # (`starve_years`), down to what it can eat; beyond that places grow and decline
+        # slowly toward their reason to be big (`settlement_years`).
+        floor = np.maximum(target, self.fed)
+        over = size > floor
+        if over.any():
+            self._starving(state, size, over)
+            size[over] += (floor[over] - size[over]) * (1 - np.exp(-dt / cfg.starve_years))
         size += (target - size) * (1 - np.exp(-dt / cfg.settlement_years))
         size[size < 50] = 0
         self._places(state)
         self._stats(state)
 
-    def feed_limit(self, state):
-        """The most people a place can be fed (per cell): by what its people know of moving
-        food and governing (canals, sailing, roads, writing, officials, coinage), and more
-        on a river or coast."""
-        from ..tech import INDEX
+    def _collection(self, state):
+        """Share of the food reaching each place that is gathered to feed townspeople (0..1):
+        little where villages' chiefs and temples gather it, more with social ranking (temples
+        and chiefs before states: Uruk), more within a state (half that in
+        a chiefdom), with writing (records, granaries), officials and coinage (markets)."""
         cfg = state.config
+        org = np.zeros(self.land.shape)
+        own = state.cells.get("state")
+        if own is not None:
+            polity = state.tables.get("polity")
+            records = state.tables.get("states") or []
+            chief = None
+            if polity is not None and hasattr(polity, "_lookups") and len(records) > 1:
+                chief = polity._lookups(len(records))[1]
+            if chief is not None and len(chief):
+                o = np.clip(own, 0, len(chief) - 1)
+                org += cfg.collect_state * np.where(own > 0, np.where(chief[o], 0.5, 1.0), 0.0)
+            else:
+                org += cfg.collect_state * (own > 0)
+        rank = state.cells.get("ranking")
+        if rank is not None:
+            org += cfg.collect_rank * rank
         tech = state.cells.get("tech")
-        keys = ("canals", "sailing", "roads", "writing", "bureaucracy", "coinage")
-        bits = np.array([INDEX[k] for k in keys], np.int64)
-        extra = np.array([cfg.feed_canals, cfg.feed_sailing, cfg.feed_roads, cfg.feed_writing,
-                          cfg.feed_bureaucracy, cfg.feed_coinage])
+        if tech is not None:
+            from ..tech import bit
+            for key, w in (("writing", cfg.collect_writing), ("bureaucracy", cfg.collect_officials),
+                           ("coinage", cfg.collect_coinage)):
+                org += w * ((tech & np.uint64(bit(key))) != 0)
+        return cfg.collect_base + (1 - cfg.collect_base) * np.clip(org, 0, 1)
+
+    def _food(self, state, surplus, centre, r):
+        """Food reaching each central place or town (per cell; 0 elsewhere): every farm's
+        surplus goes to the town it reaches most cheaply by freight, less what is eaten on the
+        way (exp(-cost / `grain_reach`)). Which town each farm feeds is worked out every
+        `food_every` years (sooner if many new central places appear); the surplus each step."""
+        cfg = state.config
+        n = surplus.size
         trade = state.tables.get("trade")
-        traded = state.cells["trade"].ravel() if trade is not None else np.zeros(1, np.float32)
-        limit = np.empty(self.water.size, np.float32)
-        _feed_kernel(self.water.ravel(), tech.ravel() if tech is not None else np.zeros(1, np.uint64),
-                     tech is not None, bits, extra, traded, trade is not None, cfg.trade_half, cfg.feed_base,
-                     cfg.feed_water, cfg.feed_trade, limit)
-        return limit.reshape(self.water.shape)
+        if trade is None or not hasattr(trade, "freight_graph"):
+            # No routes: a place eats about half its hinterland's surplus.
+            return np.where(centre, 0.5 * _box(np.asarray(surplus, np.float64), r, np.add), 0.0)
+        size = state.cells["settlement"]
+        places = centre.ravel().copy()
+        polity = state.tables.get("polity")
+        if polity is not None and hasattr(polity, "alive_ids"):     # capitals drawing on their state are fed wherever they are
+            records = state.tables["states"]
+            caps = [records[s]["capital"] for s in polity.alive_ids() if records[s].get("capital") is not None
+                    and s < len(polity.people) and polity.people[s] >= 50_000]
+            if caps:
+                places = places.copy()
+                places[np.asarray(caps, np.int64)] = True
+        sources = np.flatnonzero(places)
+        if not len(sources):
+            return np.zeros(surplus.shape)
+        stale = self._shed is None or state.year - self._shed_year >= cfg.food_every
+        if not stale and state.year - self._shed_year >= 10:
+            stale = (~self._is_source[sources]).sum() > 0.1 * len(sources)
+        if stale:
+            wt = trade.freight_weights(state)
+            dist, _, src = dijkstra(trade.freight_graph(state, wt), directed=False, indices=sources, min_only=True,
+                                    return_predecessors=True, limit=4 * cfg.grain_reach)
+            cells = np.flatnonzero(self.land.ravel() & (src >= 0))
+            self._shed = (cells, src[cells].astype(np.int64), np.exp(-dist[cells] / cfg.grain_reach))
+            self._shed_year = state.year
+            self._is_source[:] = False
+            self._is_source[sources] = True
+            self._town_graph(trade, sources, dist, src, wt)
+        cells, town, arrive = self._shed
+        food = np.bincount(town, weights=surplus.ravel()[cells] * arrive, minlength=n)
+        return food.reshape(surplus.shape)
+
+    def _town_graph(self, trade, sources, dist, src, wt):
+        """Towns whose lands meet are linked, at the cheapest freight cost across the meeting
+        (as trade links its towns): the chain tax grain travels to a capital."""
+        self._node_of[self._nodes] = -1
+        self._nodes = np.asarray(sources, np.int64)
+        nt = len(self._nodes)
+        self._node_of[self._nodes] = np.arange(nt)
+        self._cap_dist = {}
+        sa, sb = src[trade.ea], src[trade.eb]
+        ok = (sa >= 0) & (sb >= 0) & (sa != sb)
+        if not ok.any():
+            self._tgraph = None
+            return
+        na, nb = self._node_of[sa[ok]], self._node_of[sb[ok]]
+        lc = dist[trade.ea[ok]] + wt[ok] + dist[trade.eb[ok]]
+        lo, hi = np.minimum(na, nb), np.maximum(na, nb)
+        key = lo * nt + hi
+        order = np.lexsort((lc, key))
+        first = np.ones(len(order), bool)
+        first[1:] = key[order][1:] != key[order][:-1]
+        pick = order[first]
+        a, b, c = lo[pick], hi[pick], lc[pick]
+        self._tgraph = coo_matrix((np.concatenate([c, c]), (np.concatenate([a, b]), np.concatenate([b, a]))),
+                                  shape=(nt, nt)).tocsr()
+
+    def _tribute(self, state, gathered):
+        """Each state's capital takes `tribute` x cohesion (half in a chiefdom) of the food
+        its other towns gather, carried along the chain of towns, less what is eaten on the way.
+        Returns the food each town keeps and the tribute reaching each capital (per cell)."""
+        cfg = state.config
+        polity = state.tables.get("polity")
+        own = state.cells.get("state")
+        tribute = np.zeros(gathered.shape)
+        if (polity is None or own is None or self._tgraph is None or cfg.tribute <= 0
+                or not hasattr(polity, "alive_ids")):
+            return gathered, tribute
+        records = state.tables["states"]
+        nodes = self._nodes
+        g = gathered.ravel()[nodes]
+        sid = own.ravel()[nodes]
+        order = np.argsort(sid, kind="stable")
+        bounds = np.searchsorted(sid[order], np.arange(len(records) + 1))
+        kept = gathered.copy()
+        kflat, tflat = kept.ravel(), tribute.ravel()
+        for s in polity.alive_ids():
+            if s >= len(polity.cohesion) or s + 1 >= len(bounds):
+                continue
+            members = order[bounds[s]:bounds[s + 1]]
+            if len(members) < 2:
+                continue
+            cap = records[s]["capital"]
+            k = self._node_of[cap]
+            if k < 0:
+                continue
+            members = members[members != k]
+            d = self._cap_dist.get(k)
+            if d is None:
+                d = dijkstra(self._tgraph, directed=False, indices=k, limit=5 * cfg.grain_reach)
+                self._cap_dist[k] = d
+            dm = d[members]
+            reach = np.isfinite(dm)
+            if not reach.any():
+                continue
+            members, dm = members[reach], dm[reach]
+            rate = cfg.tribute * polity.cohesion[s] * (0.5 if records[s]["kind"] == "chiefdom" else 1.0)
+            take = rate * g[members]
+            kflat[nodes[members]] -= take
+            tflat[cap] += float((take * np.exp(-dm / cfg.grain_reach)).sum())
+        return kept, tribute
 
     def _small_towns(self, state, share, farm_pop, limit):
         """The towns below each region's main place: a rank-size ladder (Pareto, exponent 1)
@@ -198,7 +360,81 @@ class Settlements(System):
         self._small_people = float(people.sum())
         self._small_hi = hi
 
-    def _capitals(self, state, target, dt, limit=None):
+    def _starving(self, state, size, over):
+        """Chronicle the great cities that lose half their food (grain and tribute cut off),
+        at most once in three centuries each."""
+        cfg = state.config
+        ids = state.cells["settlement_id"]
+        records = state.tables["settlements"]
+        hit = over & (size >= cfg.starve_event_size) & (self.fed < 0.5 * size) & (ids > 0)
+        for cell in np.flatnonzero(hit):
+            rec = records[ids.flat[cell]]
+            if state.year - rec.get("starved", -10 ** 9) < 300:
+                continue
+            rec["starved"] = state.year
+            state.event("settlement", f"{rec['name']}{self._of(state, rec)} can no longer be fed: its grain and "
+                                      f"tribute fail, and hunger and flight begin to empty a city of "
+                                      f"{_people(float(size.flat[cell]))}.",
+                        settlement=rec["id"], lat=rec["lat"], lon=rec["lon"])
+
+    def _capital_draw(self, state, shape):
+        """People each capital draws from its whole state (`capital_share` of its people x
+        the root of its cohesion; half for a chiefdom): its reason to grow beyond its own
+        area's, if it can be fed."""
+        draw = np.zeros(shape)
+        polity = state.tables.get("polity")
+        if polity is None or not hasattr(polity, "people"):
+            return draw
+        cfg = state.config
+        records = state.tables["states"]
+        for sid in polity.alive_ids():
+            if sid >= len(polity.people) or polity.people[sid] < 50_000:
+                continue
+            share = cfg.capital_share * (0.5 if records[sid]["kind"] == "chiefdom" else 1.0)   # chiefs draw less
+            draw.flat[records[sid]["capital"]] += share * polity.people[sid] * np.sqrt(polity.cohesion[sid])
+        return draw
+
+    def _buy(self, state, reason, fed):
+        """Grain bought by cities of `grain_city` or more whose reason to grow exceeds their
+        food: other towns' spare food (what they gather beyond what their main place eats) is
+        shared among the buyers by shortfall and nearness (freight along the chain of towns),
+        less what is eaten on the way; more readily with coinage."""
+        cfg = state.config
+        bought = np.zeros(fed.shape)
+        self.grain_bought = 0.0
+        if self._tgraph is None or cfg.buy_market <= 0:
+            return bought
+        nodes = self._nodes
+        want = reason.ravel()[nodes]
+        have = fed.ravel()[nodes]
+        short = np.where(want >= cfg.grain_city, want - have, 0.0)
+        buyers = np.flatnonzero(short > 0)
+        spare = np.maximum(have - want, 0.0)
+        if not len(buyers) or spare.sum() <= 0:
+            return bought
+        rows = []
+        for k in buyers:
+            d = self._cap_dist.get(int(k))
+            if d is None:
+                d = dijkstra(self._tgraph, directed=False, indices=int(k), limit=5 * cfg.grain_reach)
+                self._cap_dist[int(k)] = d
+            rows.append(d)
+        arrive = np.exp(-np.vstack(rows) / cfg.grain_reach)          # buyers x towns (0 beyond reach)
+        market = np.full(len(buyers), cfg.buy_market)
+        tech = state.cells.get("tech")
+        if tech is not None:
+            from ..tech import bit
+            coin = (tech.ravel()[nodes[buyers]] & np.uint64(bit("coinage"))) != 0
+            market = np.where(coin, 1.0, market)
+        pull = (short[buyers] * market)[:, None] * arrive
+        total = pull.sum(axis=0)
+        share = pull / np.where(total > 0, total, 1.0)
+        got = np.minimum((share * arrive * spare[None, :]).sum(axis=1), short[buyers])
+        bought.ravel()[nodes[buyers]] = got
+        self.grain_bought = float(got.sum())
+        return bought
+
+    def _capitals(self, state, target, dt, limit=None, draw=None):
         """Capitals draw people, trade and tribute from their whole state: they grow far
         beyond what their own fields could support, fed by the rest of the state, and people
         move to them from across it."""
@@ -218,8 +454,11 @@ class Settlements(System):
             if sid >= len(polity.people) or polity.people[sid] < 50_000:
                 continue
             cap = records[sid]["capital"]
-            share = cfg.capital_share * (0.5 if records[sid]["kind"] == "chiefdom" else 1.0)   # chiefs draw less
-            extra = share * polity.people[sid] * np.sqrt(polity.cohesion[sid])
+            if draw is None:
+                share = cfg.capital_share * (0.5 if records[sid]["kind"] == "chiefdom" else 1.0)   # chiefs draw less
+                extra = share * polity.people[sid] * np.sqrt(polity.cohesion[sid])
+            else:
+                extra = draw.flat[cap]
             target.flat[cap] += extra
             if limit is not None:
                 target.flat[cap] = min(target.flat[cap], limit.flat[cap])
@@ -349,6 +588,8 @@ class Settlements(System):
             "cities_100k": int((size >= 100_000).sum()),
             "largest_settlement": float(size.max()) if size.size else 0.0,
             "urban_share": float(size[towns].sum() + getattr(self, "_small_people", 0.0)) / total,
+            "grain_bought": getattr(self, "grain_bought", 0.0),     # people fed by bought grain
+            "towns_short": getattr(self, "_short", 0.0),           # share of main places' growth food can't feed
         })
 
 
@@ -378,23 +619,6 @@ def _town_scores(hinter, hinter_area, complexity, base_site, traded, has_trade, 
         share[i] = sh
         site[i] = st
         score[i] = sh * hinter[i] * st * (1 + incumbency * (size[i] > 0))
-
-
-@njit(cache=True, parallel=True)
-def _feed_kernel(water, tech, has_tech, bits, extra, traded, has_trade, trade_half, base, feed_water,
-                 feed_trade, out):
-    one = np.uint64(1)
-    for i in prange(water.shape[0]):
-        v = base * (1 + feed_water * water[i])
-        if has_tech:
-            t = tech[i]
-            for k in range(bits.shape[0]):
-                if (t >> np.uint64(bits[k])) & one:
-                    v *= 1 + extra[k]
-        if has_trade:
-            tr = traded[i]
-            v *= 1 + feed_trade * tr / (tr + trade_half)
-        out[i] = v
 
 
 @njit(cache=True, parallel=True)

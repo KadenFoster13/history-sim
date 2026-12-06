@@ -269,6 +269,53 @@ class Trade(System):
             cost = np.where(self.open_sea.ravel(), cfg.closed_sea_cost, cost)
         return cost.astype(np.float64)
 
+    def freight_graph(self, state, wt=None):
+        """Freight costs (`freight_weights`) as a graph over the cells."""
+        if wt is None:
+            wt = self.freight_weights(state)
+        return coo_matrix((np.concatenate([wt, wt]), (np.concatenate([self.ea, self.eb]),
+                                                     np.concatenate([self.eb, self.ea]))),
+                          shape=(self.n, self.n)).tocsr()
+
+    def freight_weights(self, state):
+        """The cost of carrying bulk food along each edge between cells (`ea`, `eb`: km x
+        cost per km, plains on foot = 1). Grain is far more sensitive to the route than dear goods: by sea,
+        river and land about 1 : 5 : 30-50 (Diocletian's price edict), so cities are fed by
+        water. Settlements read it for the towns' food (systems/settlements.py)."""
+        cfg = state.config
+        tech = state.cells.get("tech")
+        cost = self.base.ravel().astype(np.float64)
+        land = self.land.ravel()
+        sea = self.coast_sea.ravel()
+        river = self.river.ravel()
+        strait = self.strait.ravel()
+        open_sea = self.open_sea.ravel()
+        if tech is not None:
+            from ..tech import bit
+            t = tech.ravel()
+            has = lambda key: (t & np.uint64(bit(key))) != 0
+            cost = np.where(land & has("wheel"), cost * (1 - cfg.freight_wheel_saving), cost)
+            own = state.cells.get("state")
+            if own is not None:
+                cost = np.where(land & has("roads") & (own.ravel() > 0), cost * (1 - cfg.freight_roads_saving), cost)
+            sail = has("sailing")
+            cost = np.where(river, np.minimum(cost, np.where(sail, cfg.freight_river, cfg.freight_river_paddle)), cost)
+            boat = np.where(sail, cfg.freight_sea_sail, cfg.freight_sea_paddle)
+            cost = np.where(strait, np.minimum(cost, boat), cost)
+            sail_grid = sail.reshape(state.shape)
+            shore = np.zeros(state.shape, bool)
+            for dy, dx in DIRECTIONS4:
+                shore |= shift(sail_grid, dy, dx)
+            cost = np.where(sea, np.where(shore.ravel(), cfg.freight_sea_sail, cfg.freight_sea_paddle), cost)
+            deep = has("seagoing")[self.open_shore]
+            cost = np.where(open_sea, np.where(deep, cfg.freight_open_sea, cfg.closed_sea_cost), cost)
+        else:
+            cost = np.where(river, np.minimum(cost, cfg.freight_river_paddle), cost)
+            cost = np.where(strait, np.minimum(cost, cfg.freight_sea_paddle), cost)
+            cost = np.where(sea, cfg.freight_sea_paddle, cost)
+            cost = np.where(open_sea, cfg.closed_sea_cost, cost)
+        return self.ekm * 0.5 * (cost[self.ea] + cost[self.eb])
+
     def _supply(self, state):
         """Goods each cell yields (per good, in rich-cell units): gathered, mined or kept by the
         people living there, as many as are needed to work it."""

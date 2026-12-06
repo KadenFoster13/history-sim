@@ -118,21 +118,24 @@ class FarmingAndTownTests(unittest.TestCase):
     def test_places_are_fed(self):
         st = self.sim.state
         system = next(s for s in self.sim.systems if s.name == "settlements")
-        limit = system.feed_limit(st)
         size = st.cells["settlement"]
-        # Nobody outgrows their food (within 5%: trade, which the limit counts, moves on after
-        # the towns in the same year, and valuable goods shift it more).
-        self.assertTrue((size <= limit * 1.05 + 1).all())
+        main = size >= st.config.town_min
+        # Main places grow toward what their food feeds (one that lost its food shrinks over time).
+        if main.any():
+            self.assertLess(float(np.median(size[main] / np.maximum(system.fed[main], 1))), 1.05)
+        # Carts, sails and seagoing ships make food cheaper to carry, never dearer.
+        trade = next(s for s in self.sim.systems if s.name == "trade")
         tech = st.cells["tech"]
         saved = tech.copy()
         try:
             tech[:] = 0
-            low = system.feed_limit(st)
-            tech[:] = np.uint64(bit("writing") | bit("roads") | bit("sailing"))
-            self.assertTrue((system.feed_limit(st) > low).all())
+            low = trade.freight_graph(st)
+            tech[:] = np.uint64(bit("wheel") | bit("sailing") | bit("seagoing"))
+            high = trade.freight_graph(st)
+            self.assertTrue((high.data <= low.data + 1e-9).all())
+            self.assertLess(float(high.data.sum()), float(low.data.sum()))
         finally:
             tech[:] = saved
-        self.assertGreater(float(low[system.water > 0].min()), float(low[system.water == 0].max()))
 
     def test_ladder_of_towns(self):
         st = self.sim.state

@@ -1052,6 +1052,95 @@ valuable goods only some places produced.
 - **Risks**: town growth and so populations change and need checking again; trade
   carrying more of everything (technology, disease, faith) needs re-tuning.
 
+### Food supply and cities (plan, 2026-12-05)
+**Why.** Food is never counted as an amount: crops, herds and fish set each cell's
+capacity, and people grow toward it. Cities have no supply at all:
+- A place's size is its reason to grow (a share of the farmers around it, plus a capital's
+  draw on its state), capped by `feed_limit`: 20,000 x 2 on water x six technology
+  multipliers x up to 1.5 for trade. That chain tops out at 682,344, so every great
+  city ends up at the same size (seeds 7 and 10 at 1300: five cities at 665-680k, then a
+  drop to 470k; 70-79 cities of 100,000+ against ~25-40 on Earth).
+- Townspeople are added on top of their cell's capacity, so they eat nothing anyone grew,
+  and a famine in the countryside doesn't touch the city.
+- The `grain` trade good only adds trade volume; no grain reaches anyone. So Egypt can't
+  feed Rome, the Grand Canal can't feed Kaifeng, and a city never shrinks because it lost
+  its supply.
+
+**Design.** Farmers grow more than they eat; towns live on that surplus, as much of it as
+can reach them. A city is as big as its reason to be big *and* the food that reaches it
+allow.
+
+1. **Surplus.** Each farming cell's surplus = `surplus_share` x its rural farmers (herders
+   0.3 of that, foragers none). `surplus_share` is 0.06 for shifting hoe farming and rises
+   with intensity to 0.18 (plough, irrigation, flood farming; as tuned), so dense, intensive land
+   feeds more townspeople per farmer. Rural capacity is unchanged: the surplus is what is
+   grown beyond it.
+2. **Freight costs.** Grain moves on its own cost graph, since bulk food is far more
+   sensitive to the route than trade goods are. Per km, with plains on foot = 1: carts
+   (wheel) 0.7, roads 0.5, a big river or canal by boat 0.15, a coast by sail 0.03,
+   paddling along a coast 0.5, open sea by seagoing ship 0.03. Those are the rough sea :
+   river : land ratios of Diocletian's price edict (~1 : 5 : 30-50). Delivered share =
+   exp(-cost / `grain_reach`), with `grain_reach` 100 (as tuned; 150 planned):
+   - 50 km overland: 61% arrives
+   - 100 km overland: 37%
+   - Egypt to Rome by sea (~2,000 km): ~55%
+   - Yangtze to Kaifeng by the Grand Canal (~1,000 km): ~22%
+3. **Local markets (foodsheds).** Every `trade_every` years, a multi-source Dijkstra on
+   the freight graph from all towns gives each farming cell its cheapest town. Each step,
+   that town receives the cell's surplus x the delivered share (cheap: a bincount over
+   the cached assignment). The main place gets `central_place_share` of its foodshed's
+   food and its ladder of smaller towns the rest, as now.
+4. **Tribute to capitals.** A capital takes `tribute` (0.1-0.4) of the food its state's
+   towns gather, more with cohesion and with writing, officials and coinage. It's
+   forwarded along the town graph (provincial granaries to the capital) with the same
+   decay. Tribute taken leaves the provincial towns, so they are smaller under a strong
+   centre (Rome's annona, the Sui-Tang tax grain, Baghdad's Sawad).
+5. **Bought grain.** A city of `grain_city` (40,000)+ whose reason exceeds its food buys
+   other towns' leftovers along the town graph by gravity (shortfall x leftover x
+   delivered share), more with coinage and busy trade. That replaces the `grain` trade
+   good, and its flows count as trade volume (Athens on Black Sea grain, Flanders on the
+   Baltic's).
+6. **City size** = min(reason, food). The reason is today's target (the central place
+   share and the capital's draw), no longer clamped by `feed_limit`. The clamp to
+   0.9 x the nearby people stays, since townspeople are part of their cell's people. Cities grow toward it over `settlement_years` (150) but shrink faster
+   when food falls short (`starve_years` ~25: hunger and flight), so a city cut off from
+   its grain or tribute empties within a generation (Rome after Egypt was lost, Baghdad
+   after the Sawad's canals failed). Large losses are told as events.
+7. **Accounting.** A cell's capacity is its rural capacity plus the townspeople its food
+   supply feeds, not plus whatever the town's size is. Capitals still draw migrants from
+   across their state (people are conserved).
+8. **Removed:** `feed_limit` and the `feed_*` settings. Technology works through the
+   freight costs (wheel, roads, canals, sailing, seagoing ships) and through collection
+   (writing, officials, coinage raise tribute and grain buying).
+
+**Performance.** One extra multi-source Dijkstra on the cell graph every 50 years (as
+trade already runs), a town-graph distance matrix on freight costs, and bincounts each
+step. Expect a few percent of run time.
+
+**Targets** (Earth seeds 7-12, plus generated worlds for the same averages):
+- Largest city: 30-100k at 3000 BCE; 0.5-1M at 1 CE; ~0.4-0.5M at 1000 CE; 0.5-1M at
+  1300 (Hangzhou).
+- Cities of 100,000+: ~10-30 at 1 CE and ~25-40 at 1300 (now 70-79).
+- No flat top: the 5th largest city is roughly half the largest.
+- Urban share stays 5-10% and the world's total about the same (surplus share ~ urban
+  share).
+- The great cities sit on cheap water routes into rich farmland (the Nile, Mesopotamia,
+  the Grand Canal, the Mediterranean), and capitals shrink when their state or their
+  supply goes.
+
+**Build order** (one version each, checked against seeds 7-12 before the next):
+1. Surplus, freight costs and foodsheds; city = min(reason, local food); `feed_limit` and
+   free town capacity removed.
+2. Tribute to capitals.
+3. Bought grain over the town graph; the `grain` trade good replaced.
+4. Faster shrinking when supply falls, and supply-loss events.
+
+**Risks.** Settlement sizes feed trade gravity, states, technology spread, disease and
+religion, so all of those shift and the 1300 score needs rechecking. Freight and travel
+become two cost graphs that must stay consistent when technologies change. The surplus
+share and `grain_reach` are new knobs to fit against the city targets, not against
+regional populations.
+
 ### Later: Earth's lessons for generated worlds (noted 2026-12-01)
 Calibrating Earth added things every world now has: the early-Holocene monsoon (green
 Sahara), the 8.2 ka and 4.2 ka events, frost-tender crops, slower-taming tropical
@@ -1348,6 +1437,8 @@ Each phase ends with something to run, watch and graph.
 
 | Date | Decision |
 |---|---|
+| 2026-12-05 | Early hearths fed (histsim 0.31.0, with the food model). Traced the late western hearths (seeds 7 and 10, probes in the settlement step): Mesopotamia's farmers sent ~131k people's food to towns by 3000 BCE, yet the town with most reason to grow (35k) had food for 900, because every small chiefdom's capital and every old town claimed nearby farms and ate nothing, and collection stayed at 0.2 though Mesopotamia ranked highest (0.66-0.77). Egypt and the Indus farmed ~2,000-3,000 years late: forage counted rich river and coastal fish (doubled with fish_density 1.0) but crop potential did not, though farmers fish the same water. Built: collection also rises with social ranking (`collect_rank` 0.5: temples and chiefs before states); only central places and capitals of states of 50,000+ take farms' food; crop potential in the welcome ratio counts the farmers' fish. Earth, seeds 7-12, median first kingdom before -> after: Mesopotamia ~1700 -> ~2825 BCE (Earth ~3100), Egypt ~750 -> ~1875 (3100), Anatolia ~500 -> ~1200 (1700), Greece ~900 -> ~1300 (2000), Italy ~600 CE -> ~300 BCE (750 BCE), Yangtze ~3000 -> ~2850 (1000); 1300 1.62x, 5/13, 356M -> 1.51x, 7/13, 394M (Indonesia 0.35 -> 0.74x, Japan+Korea 0.78 -> 0.94x; SE Asia mainland 2.8 -> 3.4x, Russia 2.3 -> 3.05x); cities of 100,000+ at 1300 40-45 in seeds 7 and 10. Tried: the town fix alone (Mesopotamia ~3250 BCE but Egypt ~475 BCE; 1300 1.57x, 364M). Still open: Egypt ~1,200 years late, Levant towns ~1150 BCE (Earth ~9000), Yangtze kingdoms ~1,850 early, no Andes cities, SE Asia and Russia too dense |
+| 2026-12-05 | Cities fed by food (histsim 0.31.0; plan in section 5, 'Food supply and cities', steps 1-3). Cities were capped by `feed_limit` (20,000 x water x six technologies x trade), which topped out at 682,344: five cities sat at 665-681k by 1000 CE in every seed, 70-79 cities of 100,000+ at 1300. Now farmers' surplus (`surplus_share` 0.06, up to 0.18 intensive) goes to the town each farm reaches most cheaply on a freight graph (sea : river : land ~1 : 5 : 30-50, `grain_reach` 100); a place gathers `collect_base` 0.2 of it, rising toward all with a state, writing, officials and coinage (added while building: without it a Yangtze town reached 250k by 2000 BCE); capitals take `tribute` 0.3 x cohesion of their towns' food along the chain of towns; cities of 40,000+ short of food buy spare grain the same way (`buy_market`). Capitals are fed wherever they sit (many large states' capitals were in cells that weren't towns and stayed at 0). Earth, seeds 7-12 (fish 1.0 before -> after): largest city 500 BCE ~370k -> 173-350k (Earth ~200k), 1300 680k (five tied) -> 527-698k with a falling top (0.4-1M); cities of 100,000+ at 1300 56-80 -> 22-35 (~25-40); urban share 10.3% -> 7.1%; 1300 1.51x, 8/13 -> 1.62x, 5/13, 377 -> 366M (India 0.81x, Middle East 0.68x, Mesoamerica just out). Tried: surplus 0.10-0.25 with reach 150 (1300 top 0.74-1.13M, 53-65 cities of 100,000+). The great cities are on the Yangtze, Ganges and Indus; none in the Mediterranean or Middle East because no large state forms there (a state-formation gap). Run time unchanged (three seeds each, saved: 785-800s against 771-799s). Step 4 built too: a place with more people than food empties toward it over `starve_years` 25 (hunger and flight), and a city of 100,000+ that loses half its food is chronicled (1-2 a run). It lowers cities further (1300 top 339-528k, 18-42 of 100,000+; 1300 1.62x, 5/13, 356M) and makes early states later: median first kingdom, seeds 7-12, before the food model -> now: Mesopotamia ~3600 -> ~1700 BCE (Earth ~3100), Egypt ~750 -> ~750 (3100), Indus ~1300 -> ~1200 (2600), Italy ~600 CE (750 BCE); Mesoamerica and the Andes have no city; the Yangtze still ~3000 BCE (~1000). Not yet: replacing the `grain` trade good |
 | 2026-12-05 | Seaborne pioneers sail to open coast (histsim 0.30.1). Traced Iberia (~2,000 years late after 0.30.0): few boats reached the western Mediterranean (each coastal frontier cell sent one every ~330 years, and most jumps landed on coast already farmed: worldwide only ~10% of coast was open for wheat), so farming went along coasts at land speed (~1.5 km a year; the Cardial farmers ~5). Now a boat picks only open coast (people, the species grows, not kept yet), and `sea_pioneer_rate` is 0.01. Earth seeds 7-12, 0.30.0 -> 0.30.1: Provence 4330 -> 4748 BCE (Earth 5800), Valencia 3218 -> 4084 (5600), Lisbon 3088 -> 3644 (5400), N Morocco 2808 -> 3814 (5300), Java 868 -> 1451 (1500), Cape York never; 1300 1.60x -> 1.54x, 9/13 -> 8/13. Still ~1,000-1,500 years late in the west, mostly because farming reaches Greece and Italy a few centuries late; more boats give less (3.3x the rate bought ~400 years). Japan ~3,000 years early (thin foragers) |
 | 2026-12-05 | Seaborne pioneers (histsim 0.30.0). Mediterranean coasts waited 2,000-2,800 years beside farmers across short seas (Apulia, Tunisia), because pioneers stayed on their own land mass and boat colonists reached only islands. Now coastal frontier cells send pioneers by boat to good coast 50-300 km away on any land mass (`sea_pioneer_rate` 0.003, `sea_pioneer_km`), welcomed as land pioneers are, with the floor (`sea_pioneer_floor` 0.12) only where their crop or herd would feed at least as many as foraging: herders land first on the Mediterranean coasts and crops follow. Tried: the full floor (rice crossed the Torres Strait to Cape York in 5/6 seeds) and no floor (most Mediterranean gains lost). Earth, seeds 7-12, without -> with: Tunisia 796 -> 3928 BCE (Earth 5000), Apulia 3307 -> 4675 (6100), Thessaly 4404 -> 5452 (6500), Cape York never; 1300 1.58x -> 1.60x, both 9/13 (seeds 1-6 1.54x -> 1.59x; within seed noise), world ~20-35M lower (Andes). Still late: Valencia, Portugal, Morocco (~2,500 years). Japan farms ~3,000 years early because its foragers are thin (rice would feed 8-10x foraging; Jomon ~0.08/km2 against 0.3+ in eastern Japan) |
 | 2026-12-05 | Straits as channels (worldgen 1.9.2 `strait_km`, histsim 0.29.0). On the ~50 km grid the Bosporus, the Sea of Marmara and the Dardanelles, Gibraltar and Bab-el-Mandeb were land, so the Black Sea, the Mediterranean and the Red Sea were closed off. Cutting them as sea (sill depths; tried, not kept) put a 50 km gap where people crossed in an hour: the farming frontier walks only on land, so farming reached Greece and central Europe 800-900 years late round the Black Sea; 1300 1.72x, 5/13. Kept instead: the cells stay land and carry a channel, like a great river: ships sail through them at coastal-sea cost, they count as coast (towns, ports, grain, knowledge by sea, farming along coasts), and they defend like a great river. Earth, seeds 1-6: 1300 1.54x, 9/13, 381M (flood timing 1.55x, 7/13); Europe's farming on time again. Egypt's farming ~240 years later on six paired seeds (within its ~600-year seed spread). Next ideas: farmers hopping short seas along coasts (Aegean, Italy, Iberia, the Maghreb), and rivers' breaks in navigation (cataracts, falls, ice) with states using rivers |

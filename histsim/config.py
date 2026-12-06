@@ -49,7 +49,7 @@ class SimConfig:
     dairy_boost: float = 0.6            # herds and flocks feed (1 + this) where people milk them (dairying)
     dairy_mixed_herds: float = 0.6      # ... and mixed farmers who milk keep this share of what herders would feed (mixed_herds before)
     wool_boost: float = 0.1             # ... and (1 + this) more where sheep are bred for wool (cloth)
-    fish_density: float = 0.5           # people per km2 fishing feeds where worldgen's fish is 1 (coasts, lakes), whoever
+    fish_density: float = 1.0           # people per km2 fishing feeds where worldgen's fish is 1 (coasts, lakes), whoever
                                         # lives there: foragers and farmers alike (4.0 for farmers only before 0.21.3)
     fish_intensive: float = 3.5         # ... and up to this many more for farmers as their farming intensifies (dense
                                         # villages' nets, weirs, fishponds and fleets: Song China, Japan, the North Sea)
@@ -197,15 +197,32 @@ class SimConfig:
     coast_site: float = 0.4             # site bonus on a sea coast
     incumbency: float = 0.5             # an existing town's advantage over a new site
     settlement_years: float = 150.0     # how quickly places grow or shrink toward their potential
+    starve_years: float = 25.0          # ... but a place with more people than food empties this fast (hunger and
+                                        # flight: Rome after the Vandals took Africa, Baghdad after the Sawad's canals)
+    starve_event_size: float = 100_000.0  # a city this big that loses half its food is told in the chronicle
     largest_city_event_years: int = 300  # least years between "largest city" events
-    feed_base: float = 20_000.0         # most people a place can be fed by carts and porters,
-    feed_water: float = 1.0             # ... x (1 + this) on a river, lake or coast,
-    feed_canals: float = 0.2            # ... and x (1 + these) where its people know canals,
-    feed_sailing: float = 0.25           # ... sailing,
-    feed_roads: float = 0.8             # ... roads,
-    feed_writing: float = 0.3           # ... writing (records, granaries, tribute),
-    feed_bureaucracy: float = 0.8       # ... officials,
-    feed_coinage: float = 0.8           # ... coinage (markets)
+    # Towns eat the farmers' surplus, as much of it as can be carried to them (0.31).
+    surplus_share: float = 0.06         # farmers grow this share more than they eat (shifting hoe farming),
+    surplus_intensive: float = 0.12     # ... and up to this much more as farming intensifies (plough, canals, floods)
+    grain_reach: float = 100.0          # food carried this far (km x freight cost) arrives at 1/e (37%)
+    food_every: int = 50                # each farm's nearest town by freight is worked out every this many years
+    collect_base: float = 0.2           # share of the food reaching a place that its villages' chiefs and temples gather,
+    collect_state: float = 0.25         # ... rising toward all of it within a state (half that in a chiefdom),
+    collect_writing: float = 0.25       # ... with writing (records, granaries),
+    collect_officials: float = 0.25     # ... officials (bureaucracy),
+    collect_coinage: float = 0.25       # ... and coinage (markets)
+    collect_rank: float = 0.5           # ... and with social ranking before states (temples, chiefs: x ranking)
+    tribute: float = 0.3                # share of its towns' gathered food a fully cohesive state sends its capital
+                                        # (x cohesion; half in a chiefdom), less what is eaten on the way (Rome's annona)
+    buy_market: float = 0.3             # a city short of food buys others' spare grain this readily without coinage
+                                        # (all of it with coinage), along the chain of towns (Athens on Black Sea grain)
+    freight_wheel_saving: float = 0.3   # bulk food's cost per km overland (plains on foot = 1) saved by carts,
+    freight_roads_saving: float = 0.3   # ... and by roads inside a state
+    freight_river: float = 0.15         # ... by boat on a big river where people sail (Diocletian's edict:
+    freight_river_paddle: float = 0.3   #   sea, river and land ~1 : 5 : 30-50), by raft and barge without sail,
+    freight_sea_sail: float = 0.03      # ... along coasts by sail,
+    freight_sea_paddle: float = 0.5     # ... paddling along coasts,
+    freight_open_sea: float = 0.03      # ... and across open water by seagoing ship
 
     # ------------------------------------------------------------ states
     state_town_min: float = 2000.0      # a town this big may become a chiefdom's seat
@@ -454,7 +471,6 @@ class SimConfig:
     sea_cost_sail: float = 0.2          # ... and by sail
     trade_tech: float = 1.0             # how readily knowledge crosses a busy route
     trade_site: float = 0.5             # busy places make better town sites (x (1 + this))
-    feed_trade: float = 0.5             # ... and can be fed more (x (1 + this))
 
     # --------------------------------------------------------- technology (histsim/tech.py)
     tech_every: int = 10                # technology is found, spread and lost every this many years

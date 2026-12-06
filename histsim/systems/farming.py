@@ -1259,6 +1259,7 @@ class Farming(System):
         value = self.suit[i].ravel()[t] * maturity * self.food[i]
         if self.is_crop[i]:
             pot = cfg.farmer_density * value * self.arable.ravel()[t] * (1 + cfg.flood_yield * self.flood.ravel()[t])
+            pot = np.where(pot > 0, pot + cfg.fish_density * self.fish.ravel()[t], pot)   # farmers fish too
         else:
             pot = cfg.herder_density * np.minimum(value, 2.0) * self.grazing.ravel()[t]
         ratio = pot / np.maximum(forage.ravel()[t], 1e-6)
@@ -1269,7 +1270,8 @@ class Farming(System):
         """People per km2 species i could feed where grown at this maturity (alone)."""
         value = self.suit[i] * maturity * self.food[i]
         if self.is_crop[i]:
-            return cfg.farmer_density * value * self.arable * (1 + cfg.flood_yield * self.flood)
+            pot = cfg.farmer_density * value * self.arable * (1 + cfg.flood_yield * self.flood)
+            return np.where(pot > 0, pot + cfg.fish_density * self.fish, pot)   # farmers fish too
         return cfg.herder_density * np.minimum(value, 2.0) * self.grazing
 
     def _welcome(self, cfg, i, maturity, forage, farms_anything):
