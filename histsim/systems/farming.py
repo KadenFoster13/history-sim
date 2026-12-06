@@ -71,7 +71,7 @@ STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slo
 
 @njit(cache=True)
 def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                  stream, heavy, arable_eff, works, lakeside, consts):
+                  stream, heavy, arable_eff, works, lakeside, dry_rain, consts):
     """The intensification ceiling of one cell (see Farming.ceiling)."""
     steep_slope, hoe, plough_c, manure_c, irrigated, paddy_c = (consts[0], consts[1], consts[2], consts[3],
                                                                 consts[4], consts[5])
@@ -153,7 +153,17 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
         rain = irrigated - 1
     top = (rain + (irrigated - 1 - rain) * water) * quality
     if double:    # two harvests a year on watered land (quick-ripening rice, summer crops)
-        top = top * (1 + (double_c - 1) * water)
+        # The second crop grows in the dry season, so it needs water then: rain in the dry
+        # months (the Yangtze's winter wheat after rice, Japan, Java) or canals and lifted
+        # water from a river (the Ganges, Sichuan). A monsoon flood, or rain held in bunds,
+        # waters one crop: mainland Southeast Asia's long dry season kept its rice lands to
+        # one harvest until modern irrigation, as basin irrigation did Egypt's.
+        second = dry_rain[i]
+        if dug > second:
+            second = dug
+        if second > water:
+            second = water
+        top = top * (1 + (double_c - 1) * second)
     if paddy:
         # Paddies are level fields: valley floors, plains and deltas (terraced hillsides
         # with terracing); hill rice elsewhere is dry-field rice.
@@ -216,16 +226,16 @@ def _within_kernel(sums, where, half, reach, near):
 
 @njit(cache=True, parallel=True)
 def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                    stream, heavy, arable_eff, works, lakeside, consts, out):
+                    stream, heavy, arable_eff, works, lakeside, dry_rain, consts, out):
     for i in prange(out.shape[0]):
         out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry,
-                               slope, stream, heavy, arable_eff, works, lakeside, consts)
+                               slope, stream, heavy, arable_eff, works, lakeside, dry_rain, consts)
 
 
 @njit(cache=True, parallel=True)
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
-                     stream, heavy, arable_eff, works, lakeside, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
+                     stream, heavy, arable_eff, works, lakeside, dry_rain, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
                      farmer_density, herder_density, flood_yield, mixed_herds, fish_density, fish_intensive, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
@@ -235,7 +245,7 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         farm = farmer_density * crops * arable[i] * weather * (1 + flood_yield * flood[i])
         if has_intensity:
             ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c,
-                                 flood_dry, slope, stream, heavy, arable_eff, works, lakeside, consts)
+                                 flood_dry, slope, stream, heavy, arable_eff, works, lakeside, dry_rain, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
         if farm > 0:
             # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean):
@@ -508,9 +518,8 @@ class Farming(System):
                           * np.clip(world.warm_months / 6, 0, 1) * (1 - 0.6 * world.wetland))
         self.arable_dry = world.arable.astype(np.float32)
         self.arable_watered = np.where(land, watered_arable, 0).astype(np.float32)
-        # Wet rice is grown in standing water: for rice farmers a marsh needs no draining
-        # (Bengal's and the Yangtze's paddies were its wetlands), so worldgen's wetland cut
-        # (x (1 - 0.6 wetland)) is undone where they farm.
+        # Worldgen's arable is cut x (1 - 0.6 wetland) for marsh; draining it (dikes, drains,
+        # polders) undoes the cut over generations (see _drain). This is the most it gives.
         self._undrain = np.where(land, 1 / np.maximum(1 - 0.6 * world.wetland, 0.4), 1).astype(np.float32)
         self._canals = None
         self.world_native = world.species_native
@@ -615,11 +624,17 @@ class Farming(System):
         state.add_layer("tamed", np.uint32, record="changes")   # bit i set = uses SPECIES[i]
         state.add_layer("intensity", np.float32, record="snapshot")
         state.add_layer("soil", np.float32, fill=1.0, record="snapshot")    # soil health (1 = unworn)
+        state.add_layer("drained", np.float32, record="snapshot")   # share of the cell's marsh made fields
         # How fast farmed soil wears: poor soils fastest, and hot, wet climates leach them
         # (the Amazon, the Congo, Brazil's shield: slash-and-burn needs 10-20 years of fallow).
         poor = np.clip((0.75 - world.soil_fertility) / 0.5, 0, 1)
         hot_wet = (np.clip((world.temperature_c - 16) / 8, 0, 1) * np.clip((world.precip_mm - 800) / 800, 0, 1))
         self._wear = (poor * (0.3 + 0.7 * hot_wet)).astype(np.float32)
+        self._hot_wet = hot_wet.astype(np.float32)
+        # Rain in the driest month, as a share of what a dry-season crop needs (see _ceiling_cell).
+        driest = getattr(world, "driest_month_mm", None)
+        self.dry_rain = (np.ones(land.shape, np.float32) if driest is None or cfg.second_crop_rain_mm <= 0 else
+                         np.where(land, np.clip(driest / cfg.second_crop_rain_mm, 0, 1), 0).astype(np.float32))
         self._dung_bits = sum(1 << k for k, sp in enumerate(SPECIES) if sp.key in ("cattle", "sheep_goat", "pig"))
         state.cells["maturity"] = np.zeros((self.n,) + world.ocean.shape, np.float32)
         state.record_modes["maturity"] = "none"
@@ -651,7 +666,6 @@ class Farming(System):
         arable = np.maximum(self.arable_dry, self.arable_watered * water)
         self.arable_eff = arable.astype(np.float32)
         self.arable = (0.25 + 0.75 * arable).astype(np.float32)
-        self.arable_rice = (0.25 + 0.75 * np.minimum(arable * self._undrain, 1)).astype(np.float32)
 
     def has(self, state, i):
         return (state.cells["tamed"] & np.uint32(1 << i)) != 0
@@ -793,8 +807,8 @@ class Farming(System):
         they know iron (steel axes fell trees many times faster; Amazonia, with no metal
         tools, stayed thinly farmed away from its rivers; iron came with farmers into the
         Congo forest). On grassland, hoes can't break the sod: (1 - sod_breaking) of it away
-        from the river bottoms, until they know the plough. Rice farmers' marshes need no
-        draining. Rechecked when the iron-, plough- or rice-using area changes."""
+        from the river bottoms, until they know the plough. Marsh counts as far as it is
+        drained (_marsh_factor). Rechecked when the iron-, plough- or rice-using area or the drained land changes."""
         cfg = state.config
         forest = self._rainforest.any() and cfg.rainforest_clearing > 0
         grass = self._grassland.any() and cfg.sod_breaking > 0
@@ -804,10 +818,10 @@ class Farming(System):
         rice = (self.has(state, self.wet_grain) if self.wet_grain is not None
                 else np.zeros(state.shape, bool))
         key = (int(np.count_nonzero(iron & self._rainforest)), int(np.count_nonzero(plough & self._grassland)),
-               int(np.count_nonzero(rice)), id(self.arable))
+               int(np.count_nonzero(rice)), id(self.arable), getattr(self, "_drain_version", 0))
         if getattr(self, "_cleared_key", None) != key:
             self._cleared_key = key
-            base = np.where(rice, self.arable_rice, self.arable)
+            base = (0.25 + 0.75 * np.minimum(self.arable_eff * self._marsh_factor(state), 1)).astype(np.float32)
             share = np.ones(state.shape, np.float32)
             if forest:
                 share = np.where(self._rainforest & ~iron, 1 - cfg.rainforest_clearing, share)
@@ -856,7 +870,7 @@ class Farming(System):
                 self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),
                 self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(),
-                self._works(state).ravel(), self.lakeside.ravel(), consts)
+                self._works(state).ravel(), self.lakeside.ravel(), self.dry_rain.ravel(), consts)
 
     def _works(self, state):
         """1 where a kingdom or empire rules (corvee labour for watered land's works), else 0;
@@ -880,12 +894,90 @@ class Farming(System):
         if self.wet_grain is None:
             out = self.arable_eff
         else:
-            rice = self.has(state, self.wet_grain)
-            out = np.where(rice, np.minimum(self.arable_eff * self._undrain, 1), self.arable_eff)
+            out = np.minimum(self.arable_eff * self._marsh_factor(state), 1)
         soil = state.cells.get("soil")
         if soil is not None:
-            out = out * np.sqrt(soil)
+            # Soil health is the dry fields'; a cell's paddies keep theirs (see _wear_soil).
+            share = self._paddy_share(state)
+            out = out * (share + (1 - share) * np.sqrt(soil))
         return out.astype(np.float32)
+
+    def _marsh_factor(self, state):
+        """How much of worldgen's marsh cut farmers have undone (x arable_eff, 1 to _undrain):
+        the drained share, and for rice farmers at least `drain_rice` (rice grows in shallow
+        marsh, on levees and in deep-water fields without any draining)."""
+        drained = state.cells.get("drained")
+        d = np.zeros(state.shape, np.float32) if drained is None else drained
+        if self.wet_grain is not None and state.config.drain_rice > 0:
+            d = np.where(self.has(state, self.wet_grain), np.maximum(d, state.config.drain_rice), d)
+        return (1 + (self._undrain - 1) * d).astype(np.float32)
+
+    def _drain(self, state):
+        """Marsh is made fields a little at a time. Crowded villages drain its edges (ditches,
+        field margins, levees: up to `drain_village` of it, over `drain_years`); the rest takes
+        dikes and polders built to feed a market: towns short of grain, or cities buying it,
+        within reach (settlements' grain_pull), over `drain_market_years`. So the great river
+        marshes were drained over centuries where cities wanted their grain (the lower
+        Yangtze's polders under the Song, the Red River's dikes from the 1100s, east Bengal under
+        the Mughals, Holland from ~1000 CE) and stayed marsh where no market reached them until
+        modern times (the Mekong and Irrawaddy deltas until after 1850, the Hungarian plain and
+        the Pripet marshes into the 1800s-1900s). Both go faster under a kingdom or empire
+        (corvee for dikes: `drain_works`). Dikes left untended fail: drained land slips back
+        over `drain_decay_years` where people are well below what it feeds, and down to the
+        village share where no market wants it."""
+        cfg, dt = state.config, self.every
+        drained = state.cells["drained"]
+        cap = state.cells.get("capacity")
+        if cap is None or cfg.drain_years <= 0:
+            return
+        marsh = self._undrain > 1.001
+        if not marsh.any():
+            return
+        pop = state.cells["population"]
+        farmed = (state.cells["subsistence"] == FARMING) & (pop > 0) & marsh
+        pressure = np.where(cap > 0, pop / np.maximum(cap, 1e-6), 0)
+        filling = np.clip((pressure - cfg.intensify_pressure) / 0.1 + 0.5, 0, 1)
+        works = 1 + cfg.drain_works * self._works(state)
+        village = cfg.drain_village
+        sheds = state.tables.get("foodsheds")
+        pull = (np.zeros(state.shape, np.float32) if sheds is None or cfg.drain_market_years <= 0
+                else sheds.grain_pull)
+        # Villages: toward the village share, as crowded as they are.
+        v_gain = np.where(farmed & (drained < village),
+                          1 - np.exp(-dt * filling * works / cfg.drain_years), 0)
+        new = drained + v_gain * np.maximum(village - drained, 0)
+        # Markets: beyond it, as hungry as the towns the farms feed are.
+        if cfg.drain_market_years > 0:
+            m_gain = np.where(farmed, 1 - np.exp(-dt * pull * works / cfg.drain_market_years), 0)
+            new = new + m_gain * (1 - new)
+        # Neglect: emptied land slips back; marsh beyond the village share no market wants
+        # silts and floods back too.
+        slack = np.where(farmed, np.clip((0.5 - pressure) / 0.5, 0, 1), 1.0)
+        unwanted = np.where(farmed & (pull < 0.02), 1.0, 0.0)
+        above = np.maximum(new - village, 0)
+        new = new - above * (1 - 0.5 ** (dt / cfg.drain_decay_years * unwanted))
+        new = new * 0.5 ** (dt / cfg.drain_decay_years * slack)
+        new = np.where(marsh, new, 0).astype(np.float32)
+        if np.abs(new - drained).max() > 1e-4:
+            self._drain_version = getattr(self, "_drain_version", 0) + 1
+        drained[...] = new
+
+    def _paddy_share(self, state):
+        """Share of each cell's farmland in paddies (0..1): where farmers grow the rice-like
+        grain and dig canals, the level land (terraced hillsides with terraces), as far as rice
+        grows well there (as in _ceiling_cell). The rest is dry fields: hill rice, upland
+        swiddens and gardens (the Laos and Shan hills, the Khorat's sandy uplands)."""
+        out = np.zeros(state.shape, np.float32)
+        if self.wet_grain is None:
+            return out
+        rice = self.has(state, self.wet_grain)
+        if "tech" in state.cells:
+            rice = rice & self.knows(state, "canals")
+            terraces = self.knows(state, "terraces")
+        else:
+            terraces = np.ones(state.shape, bool)
+        level = np.clip(1 - self.slope / np.where(terraces, 20.0, 10.0), 0, 1)
+        return np.where(rice, level * np.clip(self.suit[self.wet_grain], 0, 1), 0).astype(np.float32)
 
     def _wear_soil(self, state):
         """Hard-worked farmland wears out, poor and leached soils fastest; irrigated dry land
@@ -906,21 +998,24 @@ class Farming(System):
         keep = np.maximum(keep, self.volcanic)                                          # or fresh ash
         # Mixed farmers dung their fields: farmers who keep cattle, sheep and goats or pigs
         # manured from the start (Neolithic Europe ~5500 BCE, isotopes in charred grain).
+        # In hot, wet country dung rots and rain washes it through within a season, so it
+        # keeps little (tropical dry fields need long fallow whatever the herds).
         tamed = state.cells["tamed"]
         livestock = (tamed & np.uint32(self._dung_bits)) != 0
-        keep = np.maximum(keep, cfg.manure_keeps_soil * livestock)
+        manure = cfg.manure_keeps_soil * (1 - cfg.manure_hot_wet * self._hot_wet)
+        keep = np.maximum(keep, manure * livestock)
         if "tech" in state.cells:
-            keep = np.maximum(keep, cfg.manure_keeps_soil * self.knows(state, "manuring"))
+            keep = np.maximum(keep, manure * self.knows(state, "manuring"))
             canals = self.knows(state, "canals")
         else:
             canals = np.zeros(state.shape, bool)
-        paddy = (self.has(state, self.wet_grain) & canals if self.wet_grain is not None
-                 else np.zeros(state.shape, bool))
-        keep = np.where(paddy, 1.0, keep)
+        # Soil health is the dry fields': a flooded paddy keeps its own (silt and algae in the
+        # water; see _quality_arable), but the hill rice and swiddens beside it wear.
+        paddy = self._paddy_share(state)
         wear = cfg.soil_exhaustion * self._wear * work * (1 - keep)
         # Salt: canal water on dry land (not a river's own flood, nor a flooded paddy, which
         # flush it).
-        salt = cfg.soil_salting * self.irrigable * self.dryness * canals * work * ~paddy
+        salt = cfg.soil_salting * self.irrigable * self.dryness * canals * work * (1 - paddy)
         # A flood that comes after the harvest (summer-rain rivers: the Nile, the Indus in
         # part) soaks the fields and drains away, flushing the salt; a spring flood (the
         # Tigris and Euphrates) comes with the crops in the field and is kept out, so canals
@@ -1009,6 +1104,7 @@ class Farming(System):
         keepers = {"farmers": (tamed & crop_bits) != 0, "herders": (tamed & animal_bits) != 0}
 
         self._intensify(state)
+        self._drain(state)
         self._wear_soil(state)
 
         # Crops improve over the centuries after taming.

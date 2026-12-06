@@ -118,6 +118,8 @@ class SimConfig:
                                         # sustains maize as rotation does wheat; 0.6 before 0.23.0)
     irrigated_early: float = 0.5        # watered land reaches this share of irrigated_ceiling before iron tools and water-lifting
     double_crop: float = 1.4            # watered land with double cropping feeds this much more (x)
+    second_crop_rain_mm: float = 50.0   # ... where the second (dry-season) crop is watered: by canals, or by rain
+                                        #   in the driest month, fully at this many mm
     floodplain_floor: float = 11.0      # a farmed floodplain is cropped every year: at least this (x)
     steep_slope: float = 80.0           # m/km at which farmland is worth least (twice as steep with terraces)
     ceiling_quality_ref: float = 0.6    # the ceiling is x (arable / this) ** ceiling_quality_power,
@@ -138,6 +140,13 @@ class SimConfig:
     salt_flush_from: float = 0.4        # a flood flushes salt once this share of its river's water is summer rain,
     salt_flush_full: float = 0.7        #   fully from this share (the Nile ~0.8; the Tigris and Euphrates ~0.3)
     manure_keeps_soil: float = 0.8      # share of wear that manure and rotation prevent
+    drain_years: float = 3000.0         # time scale of villages draining a marsh's edges under full crowding
+    drain_village: float = 0.3          # ... up to this share of it (ditches, field margins, levees)
+    drain_market_years: float = 1500.0  # time scale of draining the rest for hungry towns and grain markets
+    drain_works: float = 1.0            # ... both faster by x(1 + this) under a kingdom or empire (corvee)
+    drain_decay_years: float = 300.0    # half-life of drained land where people are well below what it feeds
+    drain_rice: float = 0.3             # rice farmers use at least this share of a marsh undrained
+    manure_hot_wet: float = 0.75        # ... less by this share in fully hot, wet country (dung rots and leaches)
     flood_water_full_aridity: float = 0.3  # a flood's water counts fully where rain / evaporation is below this,
     flood_water_none_aridity: float = 1.0  #   not at all above this (it still brings silt; paddies always use it)
     canal_water_full_aridity: float = 0.5   # canals water dry land fully where rain / evaporation is below this,

@@ -108,6 +108,9 @@ class Settlements(System):
         self._shed_year = None
         self._is_source = np.zeros(land.size, bool)
         self.fed = np.zeros(land.shape, np.float32)   # food reaching each main place (people it feeds)
+        self.grain_pull = np.zeros(land.shape, np.float32)   # how hungry for more grain each farm's market is
+        self._sold = np.zeros(land.size)
+        state.tables["foodsheds"] = self          # farming reads grain_pull (draining marsh for markets)
         self._stats(state)
 
     # ----------------------------------------------------------------- step
@@ -185,6 +188,7 @@ class Settlements(System):
         target = np.minimum(target, 0.9 * nearby + target * 0.1)
         draw = self._capital_draw(state, target.shape)
         self.fed = (self.fed + self._buy(state, target + draw, self.fed)).astype(np.float32)
+        self._grain_pull(target + draw, self.fed)
         self._capitals(state, target, dt, self.fed, draw)
         want = float(target.sum())
         target = np.minimum(target, self.fed)
@@ -402,6 +406,7 @@ class Settlements(System):
         cfg = state.config
         bought = np.zeros(fed.shape)
         self.grain_bought = 0.0
+        self._sold[:] = 0.0
         if self._tgraph is None or cfg.buy_market <= 0:
             return bought
         nodes = self._nodes
@@ -429,10 +434,30 @@ class Settlements(System):
         pull = (short[buyers] * market)[:, None] * arrive
         total = pull.sum(axis=0)
         share = pull / np.where(total > 0, total, 1.0)
-        got = np.minimum((share * arrive * spare[None, :]).sum(axis=1), short[buyers])
+        offered = share * arrive * spare[None, :]
+        asked = offered.sum(axis=1)
+        got = np.minimum(asked, short[buyers])
         bought.ravel()[nodes[buyers]] = got
+        # What each town sold (as it reached the buyers), for grain_pull.
+        took = (offered * (got / np.where(asked > 0, asked, 1.0))[:, None]).sum(axis=0)
+        self._sold[nodes] = np.where(have > 0, took / np.maximum(have, 1e-9), 0.0)
         self.grain_bought = float(got.sum())
         return bought
+
+    def _grain_pull(self, reason, fed):
+        """How much each farm's market wants more grain (0..1, per cell): the share of the
+        food reaching its town that arrives (nearer farms feel it more) times the larger of the
+        town's own shortfall (reason to grow it can't feed) and the share of its spare grain
+        short cities bought. Estates, temples, monasteries and grain merchants drained marsh for
+        such markets (farming._drain)."""
+        self.grain_pull[...] = 0
+        if self._shed is None:
+            return
+        r, f = reason.ravel(), fed.ravel()
+        short = np.where(r > 0, np.clip((r - f) / np.maximum(r, 1e-9), 0, 1), 0.0)
+        pull = np.maximum(short, np.clip(self._sold, 0, 1))
+        cells, town, arrive = self._shed
+        self.grain_pull.ravel()[cells] = (arrive * pull[town]).astype(np.float32)
 
     def _capitals(self, state, target, dt, limit=None, draw=None):
         """Capitals draw people, trade and tribute from their whole state: they grow far
