@@ -56,6 +56,8 @@ class SimConfig:
     summer_dry_from: float = 0.55       # winter-rain (Mediterranean) land from this share of the rain in the colder half
     summer_dry_full: float = 0.75       #   of the year (worldgen winter_rain) to fully at this: open to raiders like scrub
     summer_dry_rice: float = 0.8        # rice loses this share of its suitability where summers are dry (winter rain)
+    rice_warm_winter_c: float = 20.0    # ... unless the rainy 'winter' is warm: none of the loss with a coldest month this warm,
+    rice_warm_winter_span: float = 6.0  #   all of it this many degrees cooler (Tamil Nadu's and Sri Lanka's monsoon is warm)
     farmer_growth: float = 0.004        # yearly growth rate where there's room
     crop_maturity_years: float = 1800.0 # years for a newly tamed crop to reach full yield (x difficulty; 2500 before
                                         # 0.12.6: the taming lag now holds the long cultivation before taming)
@@ -120,6 +122,9 @@ class SimConfig:
     double_crop: float = 1.4            # watered land with double cropping feeds this much more (x)
     second_crop_rain_mm: float = 50.0   # ... where the second (dry-season) crop is watered: by canals, or by rain
                                         #   in the driest month, fully at this many mm
+    tank_share: float = 0.65            # tanks water up to this share of level paddy land (south India, Sri Lanka's dry zone)
+    tank_rain_mm: float = 500.0         # ... where rain is above this (fully at twice it)
+    tank_dry_mm: float = 60.0           # ... and the driest month below this (fully at a third of it)
     floodplain_floor: float = 11.0      # a farmed floodplain is cropped every year: at least this (x)
     steep_slope: float = 80.0           # m/km at which farmland is worth least (twice as steep with terraces)
     ceiling_quality_ref: float = 0.6    # the ceiling is x (arable / this) ** ceiling_quality_power,

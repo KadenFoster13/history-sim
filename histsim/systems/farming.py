@@ -71,7 +71,7 @@ STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slo
 
 @njit(cache=True)
 def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                  stream, heavy, arable_eff, works, lakeside, dry_rain, consts):
+                  stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts):
     """The intensification ceiling of one cell (see Farming.ceiling)."""
     steep_slope, hoe, plough_c, manure_c, irrigated, paddy_c = (consts[0], consts[1], consts[2], consts[3],
                                                                 consts[4], consts[5])
@@ -122,8 +122,14 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     # their bunds (Japan, Korea, the Yangtze hills, Bengal): up to stream[i] of the way to
     # the irrigated ceiling, on the level share of the cell.
     level = min(max(1 - slope[i] / (20.0 if terraces else 10.0), 0.0), 1.0)
+    # Tanks: earth-bunded reservoirs that catch the monsoon's runoff and water paddies into
+    # the dry season where streams are weak (the hard-rock plateaus of south India and Sri
+    # Lanka's dry zone: the Pallava, Chola and Vijayanagara tanks, Anuradhapura's).
     if paddy:
-        fed = stream[i] * level * min(max(suit_wet[i], 0.0), 1.0)
+        src = stream[i]
+        if tank[i] > src:
+            src = tank[i]
+        fed = src * level * min(max(suit_wet[i], 0.0), 1.0)
         if fed > water:
             water = fed
     steep = slope[i] / (2 * steep_slope if terraces else steep_slope)
@@ -226,16 +232,16 @@ def _within_kernel(sums, where, half, reach, near):
 
 @njit(cache=True, parallel=True)
 def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
-                    stream, heavy, arable_eff, works, lakeside, dry_rain, consts, out):
+                    stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts, out):
     for i in prange(out.shape[0]):
         out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry,
-                               slope, stream, heavy, arable_eff, works, lakeside, dry_rain, consts)
+                               slope, stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts)
 
 
 @njit(cache=True, parallel=True)
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
                      tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
-                     stream, heavy, arable_eff, works, lakeside, dry_rain, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
+                     stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
                      farmer_density, herder_density, flood_yield, mixed_herds, fish_density, fish_intensive, cap, mode):
     for i in prange(land.shape[0]):
         if not land[i]:
@@ -245,7 +251,7 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         farm = farmer_density * crops * arable[i] * weather * (1 + flood_yield * flood[i])
         if has_intensity:
             ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c,
-                                 flood_dry, slope, stream, heavy, arable_eff, works, lakeside, dry_rain, consts)
+                                 flood_dry, slope, stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
         if farm > 0:
             # Settled coasts and lakeshores fish as well as farm (Japan, Java, the Aegean):
@@ -511,6 +517,12 @@ class Farming(System):
         rice_i = next((i for i, sp in enumerate(SPECIES) if sp.key == "wet_grain"), None)
         if winter is not None and rice_i is not None:
             dry = np.clip((winter - cfg.summer_dry_from) / (cfg.summer_dry_full - cfg.summer_dry_from), 0, 1)
+            # ... but only where that rainy season is too cool for rice: in the tropics the
+            # 'winter' rains are warm (Tamil Nadu's, Sri Lanka's and Kerala's northeast
+            # monsoon, October-December, waters their main rice crop, the samba).
+            coldest = getattr(world, "coldest_month_c", None)
+            if coldest is not None and cfg.rice_warm_winter_span > 0:
+                dry = dry * np.clip((cfg.rice_warm_winter_c - coldest) / cfg.rice_warm_winter_span, 0, 1)
             keep = (1 - cfg.summer_dry_rice * dry).astype(np.float32)
             for arr in (self.suit, self.suit_dry, self.suit_watered):
                 arr[rice_i] *= keep
@@ -635,6 +647,14 @@ class Farming(System):
         driest = getattr(world, "driest_month_mm", None)
         self.dry_rain = (np.ones(land.shape, np.float32) if driest is None or cfg.second_crop_rain_mm <= 0 else
                          np.where(land, np.clip(driest / cfg.second_crop_rain_mm, 0, 1), 0).astype(np.float32))
+        # Tanks (see _ceiling_cell): worth building where a wet season brings enough rain to
+        # catch and a real dry season follows; up to `tank_share` of level paddy land watered.
+        if driest is None or cfg.tank_share <= 0:
+            self.tank = np.zeros(land.shape, np.float32)
+        else:
+            catch = np.clip((world.precip_mm - cfg.tank_rain_mm) / cfg.tank_rain_mm, 0, 1)
+            season = np.clip((cfg.tank_dry_mm - driest) / (0.67 * cfg.tank_dry_mm), 0, 1)
+            self.tank = np.where(land, cfg.tank_share * catch * season, 0).astype(np.float32)
         self._dung_bits = sum(1 << k for k, sp in enumerate(SPECIES) if sp.key in ("cattle", "sheep_goat", "pig"))
         state.cells["maturity"] = np.zeros((self.n,) + world.ocean.shape, np.float32)
         state.record_modes["maturity"] = "none"
@@ -870,7 +890,7 @@ class Farming(System):
                 self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),
                 self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(),
-                self._works(state).ravel(), self.lakeside.ravel(), self.dry_rain.ravel(), consts)
+                self._works(state).ravel(), self.lakeside.ravel(), self.dry_rain.ravel(), self.tank.ravel(), consts)
 
     def _works(self, state):
         """1 where a kingdom or empire rules (corvee labour for watered land's works), else 0;
