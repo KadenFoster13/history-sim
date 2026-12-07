@@ -61,7 +61,8 @@ class SimConfig:
     farmer_growth: float = 0.008        # yearly growth rate where there's room (Neolithic frontiers, recovery after plague)
     crop_maturity_years: float = 1800.0 # years for a newly tamed crop to reach full yield (x difficulty; 2500 before
                                         # 0.12.6: the taming lag now holds the long cultivation before taming)
-    latitude_adaptation: float = 0.08   # a crop moved poleward loses this share of its yield per degree,
+    latitude_adaptation: float = 0.75   # a crop moved poleward loses this share of its yield per hour its longest
+                                        # day grows (~0.05 a degree in the tropics, 0.08 at 40, 0.13 at 50; 0.08 a degree before 0.35),
     equatorward_adaptation: float = 0.25  # ... and toward the equator this share of that (heat, pests, not day length)
     short_day_latitude: float = 23.0    # short-day tropical grains (maize, sorghum) breed at full speed to here,
     short_day_span: float = 12.0        #   slower further from the equator, down over this many degrees

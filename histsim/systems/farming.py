@@ -450,6 +450,13 @@ def _all_fronts(tamed, people, suit_ok, corridor, nbr, n):
     return f_start, f_cell, f_near, e_start, e_cell
 
 
+def longest_day_hours(lat):
+    """Hours of daylight on the longest day of the year at latitude `lat` (degrees; 24 within
+    the polar circles)."""
+    x = -np.tan(np.radians(np.clip(np.abs(lat), 0, 89.9))) * np.tan(np.radians(23.44))
+    return 24 / np.pi * np.arccos(np.clip(x, -1, 1))
+
+
 def rng_index(t, take):
     """Positions of the (sorted) cells `take` within the sorted cells `t`."""
     return np.searchsorted(t, take)
@@ -1342,13 +1349,16 @@ class Farming(System):
     def _latitude_fit(self, cfg, from_rows, to_rows):
         """Share of a crop's breeding kept when moved from rows `from_rows` to `to_rows`:
         poleward it must be bred again for longer days and shorter seasons (maize took
-        millennia to suit the Mississippi), losing `latitude_adaptation` a degree; toward the
-        equator day length matters less (wheat and barley went to India as winter crops),
-        but heat, pests and new varieties still cost `equatorward_adaptation` of that."""
+        millennia to suit the Mississippi), losing `latitude_adaptation` per hour the
+        longest day grows: little within the tropics, where days barely change (Bantu
+        farmers took sorghum from the Great Lakes to Natal in ~1,000 years), much toward the
+        poles (~0.08 a degree at 40, ~0.13 at 50). Toward the equator day length matters
+        less (wheat and barley went to India as winter crops), but heat, pests and new
+        varieties still cost `equatorward_adaptation` of that."""
         h = self.arable.shape[0]
         lat_from = np.abs(90.0 - (np.asarray(from_rows, np.float64) + 0.5) * 180.0 / h)
         lat_to = np.abs(90.0 - (np.asarray(to_rows, np.float64) + 0.5) * 180.0 / h)
-        d = lat_to - lat_from
+        d = longest_day_hours(lat_to) - longest_day_hours(lat_from)
         cost = np.where(d > 0, d, -d * cfg.equatorward_adaptation)
         return np.clip(1 - cfg.latitude_adaptation * cost, 0, 1)
 
