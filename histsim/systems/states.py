@@ -211,6 +211,11 @@ class States(System):
         travel = shelf.fill(_by_biome(world.biome, TRAVEL, 1.5), world)
         slope = shelf.fill(world.slope_m_per_km.astype(np.float32), world)
         self.cost = (travel * (1 + slope / 40)).astype(np.float64)   # ~1 on open plains, 2-5 in rough country
+        # Great rivers are highways: boats carry rulers, soldiers and tribute up and down
+        # them, whatever the land beside (the Nile through the desert, the Euphrates).
+        if cfg.river_travel > 0:
+            boats = (cell_river_flow(world) > cfg.river_travel_flow) & ~world.ocean
+            self.cost = np.where(boats, np.minimum(self.cost, cfg.river_travel), self.cost)
         ever_land = land_now(world, cfg.glacial_sea_level_m) | (~world.ocean & ~world.lake)
         self.graph, self.edges = cell_graph(world, self.cost, ever_land)
         self.circumscribed = self._circumscription(state)

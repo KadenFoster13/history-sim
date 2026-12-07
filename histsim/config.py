@@ -58,7 +58,7 @@ class SimConfig:
     summer_dry_rice: float = 0.8        # rice loses this share of its suitability where summers are dry (winter rain)
     rice_warm_winter_c: float = 20.0    # ... unless the rainy 'winter' is warm: none of the loss with a coldest month this warm,
     rice_warm_winter_span: float = 6.0  #   all of it this many degrees cooler (Tamil Nadu's and Sri Lanka's monsoon is warm)
-    farmer_growth: float = 0.004        # yearly growth rate where there's room
+    farmer_growth: float = 0.008        # yearly growth rate where there's room (Neolithic frontiers, recovery after plague)
     crop_maturity_years: float = 1800.0 # years for a newly tamed crop to reach full yield (x difficulty; 2500 before
                                         # 0.12.6: the taming lag now holds the long cultivation before taming)
     latitude_adaptation: float = 0.08   # a crop moved poleward loses this share of its yield per degree,
@@ -107,12 +107,12 @@ class SimConfig:
     # hoe and fallow alone reach `hoe_ceiling`; each method farmers know adds its rung, so
     # farmland fills to what its methods allow and climbs again as new ones arrive.
     hoe_ceiling: float = 4.0            # hoe and fallow (long fallow shortened, hand tillage)
-    plough_rung: float = 2.5            # + the ox plough
-    manuring_rung: float = 2.5          # + manuring and rotation
-    iron_rung: float = 2.0              # + iron tools (clearing, deeper tillage: Warring States China)
-    heavy_plough_rung: float = 3.0      # + the heavy mouldboard plough on wet, heavy soils (~600 CE),
+    plough_rung: float = 2.0            # + the ox plough
+    manuring_rung: float = 2.0          # + manuring and rotation
+    iron_rung: float = 1.6              # + iron tools (clearing, deeper tillage: Warring States China)
+    heavy_plough_rung: float = 2.4      # + the heavy mouldboard plough on wet, heavy soils (~600 CE),
     heavy_plough_light: float = 0.25    #   this share of it on other soils
-    rotation_rung: float = 3.0          # + field rotation with fodder and legumes (~800 CE)
+    rotation_rung: float = 2.4          # + field rotation with fodder and legumes (~800 CE)
     water_lift: float = 0.5             # water-lifting wheels water (1 + this) times the land canals reach
     terrace_slope: float = 30.0         # terraces stand in for the plough on land this steep (m/km) and steeper
     raised_fields: float = 0.6          # raised fields water this share of wet river and lake land in rainy country
@@ -131,7 +131,7 @@ class SimConfig:
     ceiling_quality_power: float = 2.0  #   so the best land repays intensifying most (was x arable / 0.6),
     ceiling_quality_min: float = 0.15   #   at least this share (was 0.3)
     ceiling_quality_max: float = 1.5    #   and at most this (was 1.0)
-    irrigated_ceiling: float = 30.0     # ... a floodplain, or dry irrigable land under a state (canals)
+    irrigated_ceiling: float = 25.5     # ... a floodplain, or dry irrigable land under a state (canals)
     # Soil health (0..1, scales the ceiling): worn by hard work, salted by canals on dry land.
     soil_work_from: float = 0.3         # work above which farming wears soil (full at 1), where work =
     soil_work_ref: float = 12.0         #   (ceiling - 1) x intensity / this: how hard the land is worked
@@ -199,9 +199,8 @@ class SimConfig:
 
     # ------------------------------------------------------- settlements
     town_min: float = 2000.0            # people in a place to count as a (named) town
-    town_delay_years: float = 2000.0    # years of farming before towns can start to appear
-    town_ramp_years: float = 3000.0     # ... and before they reach their full potential
-    town_circumscription_sooner: float = 0.4  # ... up to this share sooner on hemmed-in farmland (see circumscription_sooner)
+    town_rank_from: float = 0.15        # towns start to appear where social ranking (0..1, see rank_*) passes this
+    town_rank_full: float = 0.75        # ... and reach their full potential at this (crafts, temples, chiefs)
     hinterland_km: float = 160.0        # a central place draws on the land about this far around it
     urban_share_max: float = 0.09       # most of a dense hinterland's people that live in its central places
     urban_density_ref: float = 3.0      # hinterland people per km2 for the full urban share
@@ -282,6 +281,8 @@ class SimConfig:
                                         # with its size; rough country counts as longer)
     reach_growth: float = 2.0           # reach x (1 + this x log10(1 + people / 100,000))
     chiefdom_reach: float = 0.4        # chiefdoms reach only this share as far (~100 km)
+    river_travel: float = 0.5           # along a great river boats carry rulers, soldiers and tribute: travel costs
+    river_travel_flow: float = 1000.0   #   at most this (an open plain is 1) where a river this big (m3/s) runs (the Nile)
     unstorable_reach: float = 0.25      # reach x this for a state living on crops that don't keep (roots, tree crops)
     chiefdom_seed_cells: float = 0.5    # a new chiefdom: its seat and this many ~50 km cells around it
     chiefdom_fade: float = 1.0          # chiefs' hold fades this much faster than a kingdom's

@@ -3,8 +3,9 @@
 Farmers live in villages (part of each cell's population). Towns and cities grow where
 three things meet:
 
-  time      farming has been around for thousands of years: crafts, trade, temples and
-            chiefs take time to appear (`town_delay_years`, `town_ramp_years`)
+  ranks     crafts, trade, temples and chiefs: social ranking has grown (`town_rank_from`,
+            `town_rank_full`), from crowded land with grain that keeps, hemmed-in land and
+            trade; settlers carry their homeland's ranks, so a mature package arrives ready
   people    a dense farming hinterland (the cells around) to feed townsfolk
   site      a good place: on a big river, a coast, a lake, a river mouth; plus luck
 
@@ -120,18 +121,15 @@ class Settlements(System):
         pop = state.cells["population"]
         mode = state.cells["subsistence"]
         since = state.cells["farming_since"]
-        # Farming's age in each cell (time for crafts, trade, temples and chiefs), and the
-        # farmers (and some herders) who feed townspeople. Compiled, cell by cell.
+        # How far crafts, trade, temples and chiefs have come in each cell (from its social
+        # ranking: crowding, grain that keeps, hemmed-in land, trade, towns; carried by settlers),
+        # and the farmers (and some herders) who feed townspeople. Compiled, cell by cell.
         complexity = np.empty(pop.shape)
         farm_pop = np.empty(pop.shape)
-        # Hemmed-in farmland (a river oasis in desert, a valley between mountains and sea)
-        # packs its people together: towns come sooner there, as states do (Carneiro).
-        polity = state.tables.get("polity")
-        circ = getattr(polity, "circumscribed", None)
-        soon = (np.ones(pop.shape) if circ is None
-                else 1 - cfg.town_circumscription_sooner * np.asarray(circ, np.float64))
+        rank = state.cells.get("ranking")
+        rank = (np.ones(pop.shape) if rank is None else np.asarray(rank, np.float64))
         _town_inputs(since.ravel(), mode.ravel(), pop.ravel(), state.year, FARMING, HERDING,
-                     cfg.town_delay_years, cfg.town_ramp_years, np.ascontiguousarray(soon).ravel(),
+                     cfg.town_rank_from, cfg.town_rank_full, np.ascontiguousarray(rank).ravel(),
                      complexity.ravel(), farm_pop.ravel())
         r = max(1, round(cfg.hinterland_km / state.world.grid.km_per_px))
         hinter = _box(farm_pop, r, np.add)
@@ -619,14 +617,13 @@ class Settlements(System):
 
 
 @njit(cache=True, parallel=True)
-def _town_inputs(since, mode, pop, year, farming, herding, delay, ramp, soon, complexity, farm_pop):
+def _town_inputs(since, mode, pop, year, farming, herding, rank_from, rank_full, rank, complexity, farm_pop):
     never = np.int32(-(2 ** 31))
     for i in prange(since.shape[0]):
         m = mode[i]
         if since[i] == never and m == farming:
             since[i] = year
-        age = year - since[i] if since[i] != never else 0
-        t = min(max((age - delay * soon[i]) / (ramp * soon[i]), 0.0), 1.0)
+        t = min(max((rank[i] - rank_from) / (rank_full - rank_from), 0.0), 1.0)
         complexity[i] = t * t * (3 - 2 * t)
         farm_pop[i] = pop[i] if m == farming else (0.3 * pop[i] if m == herding else 0.0)
 
