@@ -28,7 +28,7 @@ from ..core.simulation import System
 from ..tech import INDEX, NEEDS, TECHS
 from .geo import coast as geo_coast
 from .geo import DIRECTIONS4, cell_scale, great_circle_km, rounds_for, touches
-from .population import FARMING
+from .population import FARMING, HERDING
 from .settlements import _box
 
 ALL = np.uint64(2 ** 64 - 1)
@@ -163,6 +163,7 @@ class Technology(System):
             in_state = kingdom = np.zeros(len(idx), bool)
         smiths = (state.cells["tech"].ravel()[idx] & np.uint64(1 << INDEX["copper"])) != 0
         needs = {"people": np.ones(len(idx), bool), "farming": farming, "settled": settled, "smiths": smiths,
+                 "herders": mode == HERDING,
                  "herds": cattle | horse, "cattle": cattle, "horse": horse, "towns": towns,
                  "state": in_state, "kingdom": kingdom, "milkers": cattle | sheep, "sheep": sheep,
                  "pulses": ((tamed & np.uint32(self.pulse_bit)) != 0) & ((tamed & np.uint32(self.grain_bits)) != 0)}

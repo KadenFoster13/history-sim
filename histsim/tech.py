@@ -99,7 +99,9 @@ TECHS = (
     # ---- transport
     T("wheel", "the wheel and cart", "build the first wheeled carts", "transport", needs=("herds",),
       finds=("farming",), rarity=10, crowd=0.5, earth=-3500, effect="travel on open land cheaper"),
-    T("riding", "riding", "learn to ride horses", "transport", needs=("horse",), rarity=4,
+    # Found by people who live off their herds (Botai and the Pontic-Caspian steppe), not by
+    # farmers who keep a few horses; anyone with horses can learn it from neighbours.
+    T("riding", "riding", "learn to ride horses", "transport", needs=("horse",), finds=("herders",), rarity=4,
       earth=-3500, effect="herder and state reach up; raids"),
     T("chariot", "the war chariot", "build war chariots", "transport", ("wheel", "bronze"), needs=("horse",),
       finds=("towns",), rarity=6, crowd=0.8, earth=-2000, effect="war bonus on open land"),
@@ -215,7 +217,7 @@ TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}
 GROUPS = ("farming", "metals", "transport", "rule", "building")
-NEEDS = ("people", "farming", "settled", "herds", "cattle", "horse", "towns", "state", "kingdom",
+NEEDS = ("people", "farming", "settled", "herders", "herds", "cattle", "horse", "towns", "state", "kingdom",
          "water", "hills", "copper_near", "tin_near", "iron_near", "precious_near", "irrigable_near",
          "dry_irrigable_near", "smiths", "milkers", "sheep", "pulses")
 assert len(TECHS) <= 64

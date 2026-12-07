@@ -170,6 +170,8 @@ class SimConfig:
     raid_km: float = 300.0              # mounted herders raid farmland this far
     raid_share_full: float = 0.3        # ... fully where they hold this share of the land around
     raid_burden: float = 0.85           # share of open farmland's yield raids take at full pressure
+    steppe_reach_km: float = 1500.0     # ... and their pressure carries on along open land, fading by e this far
+                                        #   on grassland (x openness^2 elsewhere: scrub ~240 km, forest ~90 km)
     raid_state_shield: float = 0.5      # ... less this share inside a kingdom or empire
     malaria_burden: float = 0.4         # share of people a full malaria environment can't keep (Old World only on Earth)
     paddy_ceiling: float = 1.5          # ... and this much more where the rice-like grain grows well

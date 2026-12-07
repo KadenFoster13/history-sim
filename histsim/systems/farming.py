@@ -279,7 +279,7 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
 @njit(cache=True, parallel=True)
 def _intensify_kernel(intensity, pop, cap, mode, area, own, has_own, farming_mode, dt, intensify_pressure,
                       intensify_density, intensity_neighbour, state_intensify, intensify_years, intensity_start,
-                      decay_years, push_floor, known, borrow):
+                      decay_years, push_floor, known, borrow, raided, raid_burden):
     h, w = intensity.shape
     old = intensity.copy()
     for yy in prange(h):
@@ -311,8 +311,12 @@ def _intensify_kernel(intensity, pop, cap, mode, area, own, has_own, farming_mod
                 # rice farmers brought Korea's paddies to Japan ready-made).
                 base = max(i0, borrow * known[y, x])
                 gain = dt / intensify_years * push * speed * (intensity_start + base)
+                # Raids take the surplus that builds terraces, ditches and barns, and empty
+                # the open land (the Wild Fields): raided farmland gains less and slips back.
+                hit = min(max((1 - raided[y, x]) / raid_burden, 0.0), 1.0) if raid_burden > 0 else 0.0
+                gain *= 1 - hit
                 v = i0 + min(gain, 1.0) * (1 - i0)
-                slack = min(max((0.5 - pressure) / 0.5, 0.0), 1.0)
+                slack = max(min(max((0.5 - pressure) / 0.5, 0.0), 1.0), hit)
             else:
                 v = i0
                 slack = 1.0
@@ -815,6 +819,7 @@ class Farming(System):
         riding = (tech & np.uint64(1 << INDEX["riding"])) != 0
         mounted = (state.cells["subsistence"] == HERDING) & riding & self.has(state, KEYS.index("horse"))
         if not mounted.any():
+            self._raid = None
             return arable
         key = (state.year // 50, int(np.count_nonzero(mounted)))
         if getattr(self, "_raid_key", None) != key:
@@ -822,7 +827,8 @@ class Farming(System):
             from scipy.ndimage import uniform_filter
             r = max(1, int(round(cfg.raid_km / state.world.grid.km_per_px)))
             share = uniform_filter(mounted.astype(np.float32), size=2 * r + 1, mode=("nearest", "wrap"))
-            pressure = np.clip(share / cfg.raid_share_full, 0, 1) * self.raid_open
+            near = np.clip(share / cfg.raid_share_full, 0, 1).astype(np.float32)
+            pressure = self._steppe_reach(state, near) * self.raid_open
             # Floodplain farmland in dry country is packed with walled villages and towns
             # (Mesopotamia, the Nile), where it is all the farmland there is; on the steppe's
             # rivers (the Dnieper, Don and Volga) the nomads held the floodplains too.
@@ -837,6 +843,41 @@ class Farming(System):
                 pressure = np.where(big[own], pressure * (1 - shield), pressure)
             self._raid = (1 - cfg.raid_burden * pressure).astype(np.float32)
         return (arable * self._raid).astype(np.float32)
+
+    def _steppe_reach(self, state, near):
+        """Raid pressure carried on from where the herders ride, along open land: horsemen
+        crossed the steppe for thousands of km (Huns, Avars, Magyars, Cumans and Mongols rode
+        from the Kazakh and Mongolian steppe to the Pontic and the Pannonian plain), so the
+        pressure fades with distance by e every steppe_reach_km x openness^2 (open grassland
+        1500 km, scrub and desert ~240 km, forest ~90 km); the sea stops it."""
+        cfg = state.config
+        if cfg.steppe_reach_km <= 0:
+            return near
+        g = state.world.grid
+        lat = np.asarray(g.lat, np.float32)
+        if lat.ndim == 1:
+            lat = lat[:, None]
+        reach = cfg.steppe_reach_km * self.raid_open ** 2 * ~state.world.ocean
+        ew = np.exp(-g.km_per_px * np.maximum(np.cos(np.radians(lat)), 0.05) / np.maximum(reach, 1e-3))
+        ns = np.exp(-g.km_per_px / np.maximum(reach, 1e-3))
+        ew = np.where(reach > 0, ew, 0).astype(np.float32)
+        ns = np.where(reach > 0, ns, 0).astype(np.float32)
+        p = near.copy()
+        steps = int(3 * cfg.steppe_reach_km / g.km_per_px) + 1
+        for _ in range(steps):
+            q = np.maximum(np.roll(p, 1, axis=1), np.roll(p, -1, axis=1)) * ew
+            q = np.maximum(q, np.vstack([p[:1], p[:-1]]) * ns)
+            q = np.maximum(q, np.vstack([p[1:], p[-1:]]) * ns)
+            q = np.maximum(p, q)
+            if np.array_equal(q, p):
+                break
+            p = q
+        return p
+
+    def _raid_now(self, shape):
+        """Share of the farmland's yield raids leave (1 = none), as last worked out."""
+        r = getattr(self, "_raid", None)
+        return np.ones(shape, np.float32) if r is None else np.ascontiguousarray(r.reshape(shape), np.float32)
 
     def _cleared_arable(self, state):
         """Farmland share people can keep in crops: in rainforest, felling and keeping back
@@ -1093,7 +1134,8 @@ class Farming(System):
                           own if own is not None else np.zeros(pop.shape, np.uint16), own is not None,
                           FARMING, dt, cfg.intensify_pressure, cfg.intensify_density, cfg.intensity_neighbour,
                           cfg.state_intensify, cfg.intensify_years, cfg.intensity_start, cfg.intensity_decay_years,
-                          cfg.intensify_floor, self._known_methods(state, intensity), cfg.intensity_borrow)
+                          cfg.intensify_floor, self._known_methods(state, intensity), cfg.intensity_borrow,
+                          self._raid_now(pop.shape), cfg.raid_burden)
         farmed = (mode == FARMING) & (pop > 0)
         np.maximum(intensity, np.where(farmed, self.flood_floor, 0), out=intensity)
 
