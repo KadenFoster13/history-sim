@@ -66,12 +66,20 @@ class SimConfig:
     short_day_latitude: float = 23.0    # short-day tropical grains (maize, sorghum) breed at full speed to here,
     short_day_span: float = 12.0        #   slower further from the equator, down over this many degrees
     short_day_floor: float = 0.15       #   to this share of the speed
+    tropical_bred_latitude: float = 27.0  # other seed crops tamed nearer the equator than this (the tropics and the
+                                          # Mexican plateau, Bengal) breed as slowly away from it
 
     # Domestication: chance per year for each suitable, crowded forager cell, before
     # adjusting for how hard the species is to tame and how crowded the cell is.
     domestication_rate: float = 5e-7
     farmer_domestication_bonus: float = 4.0   # people who already farm tame new species more readily
-    taming_lag: float = 3000.0          # nobody tames a species until this x (difficulty - 1) years after anyone could
+    tending_scale: float = 1.0          # a species is tamed only where people have tended it wild this x its
+                                        # tending_years (worldgen) at full engagement (odds from three quarters
+                                        # of that, full at all of it)
+    tending_floor: float = 0.2          # engagement of crowded foragers with a wild crop that is not their staple
+                                        # (up to 1 as they live off it: + (1 - this) x suitability x wild_use; farmers always 1)
+    tending_decay_years: float = 1000.0  # half-life of tending know-how where no one tends the species any more
+                                         # (fading in full at no engagement, none at tending_floor or more)
     wild_harvest_taming: float = 3.0    # crops tamed (1 + this x wild harvest) as readily by settled wild-staple foragers
     animal_keeper_share: float = 0.02   # odds left for an animal among people who don't keep it (farming.KEEPERS)
     domestication_range_exponent: float = 0.25   # a species' total odds grow as (wild area) ** this

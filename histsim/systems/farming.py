@@ -58,6 +58,11 @@ KEYS = [sp.key for sp in SPECIES]
 FARMYARD = ("pig", "fowl")
 # Short-day tropical grains, bred only slowly for the long summer days away from the tropics.
 SHORT_DAY = ("slow_grain", "tropical_grain")
+# Crops grown from seed, whose flowering follows day length (roots, tubers and trees are grown
+# from cuttings): tamed in the tropics, they flower by its short days and must be bred again to
+# grow far from it (beans and squash from Mexico, like maize, reached the eastern woodlands late).
+SEED_CROPS = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slow_grain", "legume", "fibre",
+              "millet")
 RAID_OPEN = {"Grassland": 1.0, "Scrubland": 0.4, "Desert": 0.4, "Savanna": 0.3, "Tundra": 0.3,
              "Salt flat": 0.4}
 
@@ -461,10 +466,12 @@ class Farming(System):
         self.every = cfg.step_years
         self.scale = cell_scale(world, cfg)
         self.n = len(SPECIES)
-        self._tame_ready = {}       # species index -> first year anyone could tame it
+        self._tended = np.zeros((self.n, world.ocean.size), np.float32)   # years each species was tended wild, per cell
+        self._tame_cells, self._tame_cells_of = None, None
         self.is_crop = np.array([s.kind == "crop" for s in SPECIES])
         self.farmyard = np.array([s.key in FARMYARD for s in SPECIES])
         self._short_day = np.array([s.key in SHORT_DAY for s in SPECIES])
+        self._seed_crop = np.array([s.key in SEED_CROPS for s in SPECIES])
         self.food = np.array([s.food for s in SPECIES], np.float32)
         self.difficulty = np.array([s.difficulty for s in SPECIES], np.float32)
         self.area = cell_area_km2(world)
@@ -658,6 +665,9 @@ class Farming(System):
         self._dung_bits = sum(1 << k for k, sp in enumerate(SPECIES) if sp.key in ("cattle", "sheep_goat", "pig"))
         state.cells["maturity"] = np.zeros((self.n,) + world.ocean.shape, np.float32)
         state.record_modes["maturity"] = "none"
+        # Per cell, one bit per species: the variety grown there was bred in the tropics.
+        state.cells["tropical_bred"] = np.zeros(world.ocean.shape, np.uint32)
+        state.record_modes["tropical_bred"] = "none"
         state.tables["farming"] = self
         state.tables["domestications"] = []
         self._first_reach = set()
@@ -1135,13 +1145,21 @@ class Farming(System):
         # tropics: grown poleward of them they must be bred again for long summer days, slowly
         # (maize reached the Southwest ~2100 BCE but became the eastern woodlands' staple only
         # ~900 CE, as Northern Flint). Temperate crops moved toward the tropics need no such
-        # breeding (wheat as a winter crop in India).
-        slow = self._short_day
+        # breeding (wheat as a winter crop in India). Other seed crops do too where the variety
+        # grown was bred in the tropics (beans from Mexico, rice from Bengal).
+        slow = self._short_day | self._seed_crop
         _mature_kernel(tamed.ravel(), maturity.reshape(self.n, -1), np.where(slow, 0, gains).astype(np.float32))
+        tropical = state.cells["tropical_bred"]
         for i in np.flatnonzero(slow):
-            held = (tamed & np.uint32(1 << int(i))) != 0
+            bit = np.uint32(1 << int(i))
+            held = (tamed & bit) != 0
+            if not held.any():
+                continue
+            fit = self._day_length_fit[held]
+            if not self._short_day[i]:
+                fit = np.where((tropical[held] & bit) != 0, fit, 1.0)
             m = maturity[i]
-            m[held] += (1 - m[held]) * gains[i] * self._day_length_fit[held]
+            m[held] += (1 - m[held]) * gains[i] * fit
 
         tamed_flat = tamed.ravel()
         # Domestication.
@@ -1151,30 +1169,55 @@ class Farming(System):
         if holocene > 0:
             crowding = np.clip(pop / np.maximum(state.cells["forager_capacity"], 1e-6), 0, 1.5)
             lived = np.flatnonzero(people)
+            harvest = state.tables.get("wild_harvest")
+            if self._tame_cells_of is not self.can_tame:
+                self._tame_cells = [np.flatnonzero(self.can_tame[k]) for k in range(self.n)]
+                self._tame_cells_of = self.can_tame
+            fade = np.log(2) * dt / cfg.tending_decay_years
             for i, sp in enumerate(SPECIES):
+                # People must harvest and tend a species wild for a while before any of it
+                # becomes a crop or a herd: years of tending build up
+                # where people live off it (crowded foragers who eat it wild, or farmers who
+                # already sow and manage), and fade where no one does any more. It is tamed
+                # only where they reach its tending_years (worldgen; wild rice was
+                # harvested at Shangshan from ~9000 BCE, sown ~7000; wild sorghum at Nabta
+                # Playa from ~7000 BCE, sown ~3500). Know-how fades only where people
+                # stop harvesting it (engagement below that of crowded foragers).
+                need = cfg.tending_scale * sp.tending_years
+                if need > 0:
+                    where = self._tame_cells[i]
+                    if len(where):
+                        use = np.clip(crowding.ravel()[where], 0, 1)
+                        if self.is_crop[i]:     # farmers sow and weed: they tend wild plants fully
+                            # foragers by how much they live off this plant where they are
+                            wild = self.suit[i].ravel()[where] * sp.wild_use
+                            use = use * (cfg.tending_floor + (1 - cfg.tending_floor) * wild)
+                            use = np.where(farms_anything.ravel()[where], 1.0, use)
+                        else:                   # herders manage wild herds; hunters follow them
+                            use = np.where(keepers["herders"].ravel()[where], 1.0, use)
+                        tend = self._tended[i]
+                        tend[where] = (tend[where] * np.exp(-fade * np.clip(1 - use / cfg.tending_floor, 0, 1))
+                                       + dt * holocene * self.suit[i].ravel()[where] * use).astype(np.float32)
                 # Only cells where it can happen.
                 cells = lived[self.can_tame[i].ravel()[lived]]
                 cells = cells[(tamed_flat[cells] & np.uint32(1 << i)) == 0]
+                tended_enough = 1.0
+                if need > 0 and len(cells):
+                    tended_enough = np.clip(4 * self._tended[i, cells] / need - 3, 0, 1)
+                    cells, tended_enough = cells[tended_enough > 0], tended_enough[tended_enough > 0]
                 if not len(cells):
-                    continue
-                # The harder a species is to tame, the longer people harvest and tend it wild
-                # before any of it becomes a crop or a herd: nobody tames it until
-                # taming_lag x (difficulty - 1) years after anyone first could (wild sorghum
-                # was harvested from ~7000 BCE, tamed sorghum appears ~2500 BCE).
-                ready = self._tame_ready.setdefault(i, state.year)
-                if state.year - ready < cfg.taming_lag * max(sp.difficulty - 1, 0.0):
                     continue
                 # Needs real crowding (pressure to find more food), and a species worth
                 # the effort: food plants and animals before fibre.
                 hazard = (cfg.domestication_rate * self.range_factor[i] * self.scale ** 2 * holocene
                           * self.suit[i].ravel()[cells]
                           * crowding.ravel()[cells] ** 3 / sp.difficulty * (0.15 + sp.food)
-                          * np.where(farms_anything.ravel()[cells], cfg.farmer_domestication_bonus, 1.0))
+                          * np.where(farms_anything.ravel()[cells], cfg.farmer_domestication_bonus, 1.0)
+                          * tended_enough)
                 # Settled foragers who already live by harvesting wild staples tame them
                 # (the Natufians and wild wheat), the more so the easier the wild plant turns
                 # into a crop (/ difficulty^2): wild sorghum was harvested for ~3,000 years at
                 # Nabta Playa before tamed forms appear.
-                harvest = state.tables.get("wild_harvest")
                 if harvest is not None and cfg.wild_harvest_taming > 0 and self.is_crop[i]:
                     hazard = hazard * (1 + cfg.wild_harvest_taming / sp.difficulty ** 2 * harvest.ravel()[cells])
                 keeper = KEEPERS.get(sp.key)
@@ -1210,6 +1253,7 @@ class Farming(System):
             tamed.ravel(), np.ascontiguousarray(people).ravel(), self._suit_ok, self.corridor.ravel(), self._nbr,
             self.n)
         self._tamed_ref, self._maturity_ref = tamed, state.cells["maturity"]
+        self._tropical_ref = state.cells["tropical_bred"]
         for i in np.flatnonzero(self._present(tamed)):
             here = (tamed & np.uint32(1 << i)) != 0          # where it was before this step
             first = (f_cell[f_start[i]:f_start[i + 1]], f_near[f_start[i]:f_start[i + 1]])
@@ -1282,14 +1326,17 @@ class Farming(System):
             take = idx[rng.random(len(idx)) < chance]
             if len(take):
                 tamed.ravel()[take] |= bit
-                mat = 0.9 * float(np.median(maturity[i][here]))
+                # The variety of the nearest farmers who keep it: far north or south of where
+                # it was grown it must be bred again (maize took millennia to suit the
+                # Mississippi valley). (Before 0.34 this took the median of all who kept it,
+                # worldwide: Mexico got the Old World's pulses.)
+                _, iy, ix = distance_to(here)
+                src = iy.ravel()[take] * tamed.shape[1] + ix.ravel()[take]
+                mat = 0.9 * maturity[i].ravel()[src]
                 if self.is_crop[i]:
-                    # Bred for where it is mostly grown: far north or south of that it must be
-                    # bred again (maize took millennia to suit the Mississippi valley).
-                    home_row = float(np.median(np.nonzero(here)[0]))
-                    rows = take // tamed.shape[1]
-                    mat = mat * self._latitude_fit(cfg, home_row, rows)
+                    mat = mat * self._latitude_fit(cfg, src // tamed.shape[1], take // tamed.shape[1])
                 maturity[i].ravel()[take] = mat
+                self._pass_tropical(state, i, take, (state.cells["tropical_bred"].ravel()[src] & bit) != 0)
                 self._first_landmass_events(state, i, take)
 
     def _latitude_fit(self, cfg, from_rows, to_rows):
@@ -1352,6 +1399,8 @@ class Farming(System):
                 self._nbr = neighbour_index(here.shape)
             mat, held = maturity[i].ravel(), here.ravel()
             best = np.zeros(len(t), maturity.dtype)
+            trop = (state.cells["tropical_bred"].ravel() & np.uint32(1 << i)) != 0
+            from_tropics = np.zeros(len(t), np.bool_)
             w = here.shape[1]
             for k in range(4):
                 nb = self._nbr[k][t]
@@ -1360,7 +1409,9 @@ class Farming(System):
                 fit = 1.0
                 if self.is_crop[i]:
                     fit = self._latitude_fit(cfg, nb // w, t // w)
-                best = np.maximum(best, np.where(held[nb], mat[nb] * fit, 0))
+                offer = np.where(held[nb], mat[nb] * fit, 0)
+                from_tropics = np.where(offer > best, trop[nb], from_tropics)
+                best = np.maximum(best, offer)
             welcome = self._welcome_at(cfg, i, t, best, forage, farms_anything)
             chance = 1 - np.exp(-cfg.spread_rate * pace * dt * (near_t / 4) * (0.5 + self.suit[i].ravel()[t])
                                 * (self.spread_ease if self.is_crop[i] else self.herd_ease).ravel()[t] * welcome)
@@ -1368,6 +1419,7 @@ class Farming(System):
             if len(take):
                 tamed.ravel()[take] |= np.uint32(1 << i)
                 mat[take] = best[rng_index(t, take)] * 0.97
+                self._pass_tropical(state, i, take, from_tropics[rng_index(t, take)])
                 self._first_landmass_events(state, i, take)
 
     def _welcome_at(self, cfg, i, t, maturity, forage, farms_anything):
@@ -1447,6 +1499,8 @@ class Farming(System):
         if rng.random() < welcome * min(1.0, self.arable[tr, tc] / 0.6):   # good land only
             tamed[tr, tc] |= np.uint32(1 << i)
             maturity[tr, tc] = mat
+            trop = self._tropical_ref
+            trop[tr, tc] = (trop[tr, tc] & ~np.uint32(1 << i)) | (trop[r, c] & np.uint32(1 << i))
 
     def _sea_pioneers(self, state, i, people, forage, farms_anything, rng, sources):
         """Pioneers set out by boat from the coast of the front and settle open coast
@@ -1494,6 +1548,12 @@ class Farming(System):
             # A boatload can't wear down foragers who eat better than its crops would feed them.
             self._settle(cfg, i, r, c, tr, tc, forage, farms_anything, rng, floor=cfg.sea_pioneer_floor)
 
+    def _pass_tropical(self, state, i, cells, tropical):
+        """Mark (or clear) species i's variety in flat `cells` as bred in the tropics."""
+        bit = np.uint32(1 << i)
+        flat = state.cells["tropical_bred"].ravel()
+        flat[cells] = np.where(tropical, flat[cells] | bit, flat[cells] & ~bit)
+
     def _domesticate(self, state, i, cell):
         world = state.world
         tamed = state.cells["tamed"]
@@ -1506,6 +1566,8 @@ class Farming(System):
         tamed[r, c] |= np.uint32(1 << i)
         state.cells["maturity"][i][r, c] = 0.05
         lat, lon = float(world.grid.lat[r, c]), float(world.grid.lon[r, c])
+        self._pass_tropical(state, i, np.array([cell]),
+                            self._seed_crop[i] and abs(lat) < state.config.tropical_bred_latitude)
         sp = SPECIES[i]
         record = {"year": state.year, "species": sp.key, "row": r, "col": c, "lat": lat, "lon": lon,
                   "independent": independent}
