@@ -82,8 +82,10 @@ TECHS = (
       finds=("farming",), rarity=4, crowd=0.3, earth=-4000, effect="rain-fed intensification ceiling up"),
     T("terraces", "terracing", "learn to terrace their hillsides", "farming", needs=("farming", "hills"),
       keeps=("farming",), rarity=2, crowd=0.3, earth=-3000, effect="steep land can be intensified"),
-    T("canals", "irrigation canals", "dig irrigation canals", "farming", needs=("farming",),
-      finds=("irrigable_near", "dry_irrigable_near"), rarity=2, crowd=0.3, earth=-5000,
+    # Found by farmers by dry, irrigable land; passed on by farmers and herders alike, so it
+    # reaches oases held by herders (who turn to the watered fields once they have it).
+    T("canals", "irrigation canals", "dig irrigation canals", "farming", needs=("tillers_or_herders",),
+      finds=("farming", "dry_irrigable_near"), rarity=2, crowd=0.3, earth=-5000,
       effect="dry irrigable land watered (canal_irrigation per cell)"),
     T("manuring", "manuring and crop rotation", "learn to manure and rotate their fields", "farming",
       needs=("farming",), finds=("settled",), rarity=12, crowd=0.5, earth=-1000,
@@ -218,7 +220,7 @@ TECHS = tuple(replace(t, lag=float(LAG.get(t.key, 0))) for t in TECHS)
 
 INDEX = {t.key: i for i, t in enumerate(TECHS)}
 GROUPS = ("farming", "metals", "transport", "rule", "building")
-NEEDS = ("people", "farming", "settled", "herders", "herds", "cattle", "horse", "towns", "state", "kingdom",
+NEEDS = ("people", "farming", "settled", "herders", "tillers_or_herders", "herds", "cattle", "horse", "towns", "state", "kingdom",
          "water", "hills", "copper_near", "tin_near", "iron_near", "precious_near", "irrigable_near",
          "dry_irrigable_near", "smiths", "milkers", "sheep", "pulses")
 assert len(TECHS) <= 64

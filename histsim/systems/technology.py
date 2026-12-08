@@ -164,6 +164,7 @@ class Technology(System):
         smiths = (state.cells["tech"].ravel()[idx] & np.uint64(1 << INDEX["copper"])) != 0
         needs = {"people": np.ones(len(idx), bool), "farming": farming, "settled": settled, "smiths": smiths,
                  "herders": mode == HERDING,
+                 "tillers_or_herders": farming | (mode == HERDING),
                  "herds": cattle | horse, "cattle": cattle, "horse": horse, "towns": towns,
                  "state": in_state, "kingdom": kingdom, "milkers": cattle | sheep, "sheep": sheep,
                  "pulses": ((tamed & np.uint32(self.pulse_bit)) != 0) & ((tamed & np.uint32(self.grain_bits)) != 0)}
