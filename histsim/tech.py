@@ -100,8 +100,9 @@ TECHS = (
     T("wheel", "the wheel and cart", "build the first wheeled carts", "transport", needs=("herds",),
       finds=("farming",), rarity=10, crowd=0.5, earth=-3500, effect="travel on open land cheaper"),
     # Found by people who live off their herds (Botai and the Pontic-Caspian steppe), not by
-    # farmers who keep a few horses; anyone with horses can learn it from neighbours.
-    T("riding", "riding", "learn to ride horses", "transport", needs=("horse",), finds=("herders",), rarity=4,
+    # farmers who keep a few horses; anyone with horses can learn it from neighbours. Rarity 2:
+    # the steppe's 1-2 million herders find it ~1,500 years after they first keep horses.
+    T("riding", "riding", "learn to ride horses", "transport", needs=("horse",), finds=("herders",), rarity=2,
       earth=-3500, effect="herder and state reach up; raids"),
     T("chariot", "the war chariot", "build war chariots", "transport", ("wheel", "bronze"), needs=("horse",),
       finds=("towns",), rarity=6, crowd=0.8, earth=-2000, effect="war bonus on open land"),

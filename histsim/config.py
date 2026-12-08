@@ -140,6 +140,7 @@ class SimConfig:
     ceiling_quality_power: float = 2.0  #   so the best land repays intensifying most (was x arable / 0.6),
     ceiling_quality_min: float = 0.15   #   at least this share (was 0.3)
     ceiling_quality_max: float = 1.5    #   and at most this (was 1.0)
+    quality_slope_km: float = 60.0      # land quality leaves out worldgen arable's share too steep to farm (slope / this)
     irrigated_ceiling: float = 25.5     # ... a floodplain, or dry irrigable land under a state (canals)
     # Soil health (0..1, scales the ceiling): worn by hard work, salted by canals on dry land.
     soil_work_from: float = 0.3         # work above which farming wears soil (full at 1), where work =

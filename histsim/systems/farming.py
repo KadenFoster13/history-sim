@@ -968,11 +968,16 @@ class Farming(System):
 
     def _quality_arable(self, state):
         """Arable share for the ceiling's land quality: rice farmers' marshes count undrained;
-        worn or salted soil counts for less (x sqrt(soil): the ceiling falls with soil health)."""
+        worn or salted soil counts for less (x sqrt(soil): the ceiling falls with soil health).
+        The share of the cell too steep to plough is how much land there is, not how good the
+        fields are (hill country's valleys and terraces: the Levant, Greece, Tuscany), so it
+        is taken back out (worldgen's arable x (1 - slope / quality_slope_km)); thin soil on
+        slopes still counts, through worldgen's fertility and the steep-slope factor."""
+        base = self.arable_eff / np.clip(1 - self.slope / state.config.quality_slope_km, 0.2, 1)
         if self.wet_grain is None:
-            out = self.arable_eff
+            out = base
         else:
-            out = np.minimum(self.arable_eff * self._marsh_factor(state), 1)
+            out = np.minimum(base * self._marsh_factor(state), 1)
         soil = state.cells.get("soil")
         if soil is not None:
             # Soil health is the dry fields'; a cell's paddies keep theirs (see _wear_soil).
