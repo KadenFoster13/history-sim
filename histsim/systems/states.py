@@ -398,6 +398,7 @@ class States(System):
         own = state.cells["state"]
         pop = state.cells["population"]
         own[pop <= 0] = 0
+        self._reseat(state)
         self._deaths = 0.0
         self._world_people = float(pop.sum())
         self._notable_share = cfg.notable_share
@@ -1279,6 +1280,20 @@ class States(System):
         if self._notable(loser, winner):
             state.event("war", f"The {win['title']} takes {old}, capital of the {lose['title']}; "
                                f"its rulers flee to {lose['capital_name']}.", winner=winner, loser=loser)
+
+    def _reseat(self, state):
+        """A state whose capital has emptied (famine, plague, flight) and so gone back to no one
+        moves its seat to its greatest place left, without the shock of a capital taken in war."""
+        own = state.cells["state"]
+        records = state.tables["states"]
+        for sid in self.alive_ids():
+            rec = records[sid]
+            if own.flat[rec["capital"]] == sid or not (own == sid).any():
+                continue
+            cell = self._best_capital(state, sid)
+            rec["capital"] = cell
+            rec["capital_name"] = self._place_name(state, cell) or rec["capital_name"]
+            self._rec_version += 1
 
     def _best_capital(self, state, sid):
         own = state.cells["state"]
