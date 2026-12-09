@@ -654,7 +654,8 @@ class Farming(System):
         state.add_layer("tamed", np.uint32, record="changes")   # bit i set = uses SPECIES[i]
         state.add_layer("intensity", np.float32, record="snapshot")
         state.add_layer("soil", np.float32, fill=1.0, record="snapshot")    # soil health (1 = unworn)
-        state.add_layer("drained", np.float32, record="snapshot")   # share of the cell's marsh made fields
+        state.add_layer("drained", np.float32, record="snapshot")
+        state.add_layer("upkeep", np.float32, fill=1.0, record="snapshot")   # share of the canals kept clear (see _upkeep)   # share of the cell's marsh made fields
         # How fast farmed soil wears: poor soils fastest, and hot, wet climates leach them
         # (the Amazon, the Congo, Brazil's shield: slash-and-burn needs 10-20 years of fallow).
         poor = np.clip((0.75 - world.soil_fertility) / 0.5, 0, 1)
@@ -689,7 +690,7 @@ class Farming(System):
         land where people dig canals (`canal_cells`: the canals technology, per cell) or as
         far as `canal_irrigation` (0..1, everywhere) says."""
         canals = float(getattr(cfg, "canal_irrigation", 0.0))
-        key = (canals, None if canal_cells is None else int(canal_cells.sum()))
+        key = (canals, None if canal_cells is None else round(float(canal_cells.sum())))
         if key == self._canals:
             return
         self._canals = key
@@ -944,11 +945,36 @@ class Farming(System):
                            cfg.iron_rung, cfg.heavy_plough_rung, cfg.heavy_plough_light, cfg.rotation_rung,
                            cfg.water_lift, cfg.double_crop, cfg.irrigated_early, cfg.terrace_slope,
                            cfg.raised_fields, cfg.intercropping], np.float64)
-        return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet, self.irrigable.ravel(),
+        upkeep = state.cells.get("upkeep")      # dry land's canals water only as far as they're kept clear
+        irrigable = self.irrigable if upkeep is None else self.irrigable * (1 - self.dryness * (1 - upkeep))
+        return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet,
+                np.ascontiguousarray(irrigable, np.float32).ravel(),
                 self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),
                 self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(),
                 self._works(state).ravel(), self.lakeside.ravel(), self.dry_rain.ravel(), self.tank.ravel(), consts)
+
+    def _upkeep(self, state):
+        """Canals silt up unless they're cleared every year, and the big ones were cleared by
+        corvee under a ruler: where no state rules, villages keep only their own ditches
+        (canal_upkeep_stateless); raids and a change of masters breach and empty them (the
+        Sawad's canals failed with the Abbasids' breakup, ~900-1300 CE, before the Mongols).
+        Upkeep (0..1) falls toward what is due with half-life canal_silt_years and climbs back
+        with canal_repair_years; it scales the water canals bring to dry land."""
+        cfg, dt = state.config, self.every
+        own = state.cells.get("state")
+        if own is None:
+            return
+        up = state.cells["upkeep"]
+        due = np.where(own > 0, 1.0, cfg.canal_upkeep_stateless) * self._raid_now(own.shape)
+        last = getattr(self, "_last_own", None)
+        if last is not None and cfg.canal_war_loss > 0:
+            taken = (own != last) & (own > 0) & (last > 0)
+            up[taken] *= 1 - cfg.canal_war_loss
+        self._last_own = own.copy()
+        silt = 0.5 ** (dt / cfg.canal_silt_years)
+        repair = 0.5 ** (dt / cfg.canal_repair_years)
+        up[:] = np.where(up > due, due + (up - due) * silt, due - (due - up) * repair)
 
     def _works(self, state):
         """1 where a kingdom or empire rules (corvee labour for watered land's works), else 0;
@@ -1188,6 +1214,7 @@ class Farming(System):
         keepers = {"farmers": (tamed & crop_bits) != 0, "herders": (tamed & animal_bits) != 0}
 
         self._intensify(state)
+        self._upkeep(state)
         self._drain(state)
         self._wear_soil(state)
 
@@ -1290,7 +1317,7 @@ class Farming(System):
         # Canals water dry irrigable land where they are known (rechecked every 50 years).
         if state.year - getattr(self, "_water_year", -10 ** 9) >= 50:
             self._water_year = state.year
-            self._apply_water(cfg, self.knows(state, "canals") if "tech" in state.cells else None)
+            self._apply_water(cfg, self.knows(state, "canals") * state.cells["upkeep"] if "tech" in state.cells else None)
         # Spread to neighbours (in several rounds on fine maps: see geo.rounds_for).
         from .geo import shift
         forage = state.cells["forager_capacity"] / np.maximum(self.area, 1e-6)

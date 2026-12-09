@@ -142,6 +142,10 @@ class SimConfig:
     ceiling_quality_max: float = 1.5    #   and at most this (was 1.0)
     quality_slope_km: float = 60.0      # land quality leaves out worldgen arable's share too steep to farm (slope / this)
     irrigated_ceiling: float = 25.5     # ... a floodplain, or dry irrigable land under a state (canals)
+    canal_upkeep_stateless: float = 0.5 # canals on dry land keep this share of their water where no state rules
+    canal_war_loss: float = 0.3         # ... a cell taken by another state loses this share of its canals' upkeep
+    canal_silt_years: float = 50.0      # ... upkeep falls toward what is due with this half-life (silting)
+    canal_repair_years: float = 100.0   # ... and climbs back with this one
     # Soil health (0..1, scales the ceiling): worn by hard work, salted by canals on dry land.
     soil_work_from: float = 0.3         # work above which farming wears soil (full at 1), where work =
     soil_work_ref: float = 12.0         #   (ceiling - 1) x intensity / this: how hard the land is worked
