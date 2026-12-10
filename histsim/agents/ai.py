@@ -30,6 +30,12 @@ class Neighbour:
     faith: int = 0              # 1 = one universal faith, -1 = differing organised faiths, 0 = neither
     vassal: bool = False        # they are already someone's vassal
     married: bool = False       # our ruling houses married lately
+    claim: float = 0.0          # we hold this share of a natural land they hold part of (0 = none)
+    inside: bool = False        # ... and they live mostly in that land
+    barrier: float = 0.0        # how much our border with them runs along a natural barrier (0..1)
+    pull: float = 0.0           # taking them would give us a natural border (their other edges closed in, ours open)
+    mines: float = 0.0          # the richest mine of theirs within a few days' march of our border (yield)
+    lack: bool = False          # they work a metal we use but do not mine (tin for our bronze)
 
 
 @dataclass
@@ -71,6 +77,27 @@ class StateAI:
                 desire *= cfg.holy_war if nb.faith < 0 else (cfg.faith_peace if nb.faith > 0 else 1.0)
                 desire *= cfg.marriage_peace if nb.married else 1.0
                 desire *= min(1.0, nb.border / 4)          # a few border cells: little to gain
+                # Rivals for supremacy: neighbours of one people (language family) and like
+                # strength contend for the mastery of their land, however short the border (Upper
+                # and Lower Egypt, the Sumerian cities, the Warring States, the Greek leagues).
+                if (cfg.peer_rivalry > 0 and nb.same_family
+                        and 1 / cfg.peer_band <= nb.ratio <= cfg.peer_band):
+                    desire += cfg.peer_rivalry * s.aggression
+                # The whole land: a ruler who holds most of a natural land wants the rest (the Two
+                # Lands of Egypt, Sumer and Akkad, all under heaven), however short the border.
+                if nb.claim > 0:
+                    desire += cfg.land_claim * nb.claim * s.aggression
+                # A natural border: a weaker neighbour whose land runs up to sea, mountains or
+                # desert is worth taking to hold that line (Rome to the Rhine and Danube).
+                if nb.pull > 0 and nb.ratio >= 1:
+                    desire += cfg.border_pull * nb.pull * s.aggression
+                # Mines: silver, gold, copper and tin near the border are worth a war (Laurion,
+                # Spain's silver, Cyprus's copper), the more if we have none of that metal.
+                if nb.mines > 0:
+                    desire += (cfg.resource_war * min(1.0, nb.mines / cfg.resource_war_value)
+                               * (1 + cfg.resource_lack * nb.lack) * s.aggression)
+                # ... and a border already on such a line is seldom crossed (the Pyrenees).
+                desire *= 1 - cfg.border_restraint * nb.barrier
                 if desire > best_desire:
                     best, best_desire = nb, desire
             if best is not None:
@@ -78,7 +105,9 @@ class StateAI:
                 if self.rng.random() < chance:
                     actions.append(("war", best.id))
         for nb in s.neighbours:                           # small neighbours may submit
-            if (not nb.at_war and nb.ratio >= cfg.submit_ratio and nb.threat <= 1 / cfg.submit_ratio
+            # A neighbour living inside a land we mostly hold submits sooner (the land is ours).
+            need = cfg.land_submit_ratio if (nb.inside and nb.claim >= cfg.land_claim_from) else cfg.submit_ratio
+            if (not nb.at_war and nb.ratio >= need and nb.threat <= 1 / need
                     and self.rng.random() < cfg.submit_chance * s.diplomacy):
                 actions.append(("annex", nb.id))
                 break

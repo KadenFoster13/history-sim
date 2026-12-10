@@ -821,6 +821,7 @@ class Farming(System):
         mounted = (state.cells["subsistence"] == HERDING) & riding & self.has(state, KEYS.index("horse"))
         if not mounted.any():
             self._raid = None
+            self._raid_key = None          # worked out afresh when riders come back
             return arable
         key = (state.year // 50, int(np.count_nonzero(mounted)))
         if getattr(self, "_raid_key", None) != key:

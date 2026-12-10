@@ -58,6 +58,7 @@ from .geo import shift
 from worldgen.hydrology import cell_river_flow
 
 from ..agents import Neighbour, Situation, StateAI
+from ..battle import TACTICS, BattleRules, Force, Ground, battle, tactic_set
 from ..core.calendar import real_label
 from ..core.rng import draws_at, hits
 from ..core.simulation import System
@@ -65,6 +66,7 @@ from .geo import strait as geo_strait
 from .geo import (DIRECTIONS4, ShelfSource, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
                   great_circle_km, land_now)
 from .government import title_of
+from .lands import land_shares, natural_lands
 from .population import FARMING, FORAGING, HERDING, TRAVEL, _by_biome
 
 TITLES = {"chiefdom": "Chiefdom of {}", "city-state": "City of {}", "kingdom": "Kingdom of {}",
@@ -138,7 +140,7 @@ def _absorb_kernel(own, pop, local, area, worth, expanding, room, creep, cell_co
 
 
 @njit(cache=True, parallel=True)
-def _front_kernel(own, local, keys, base_defence, works, open_defence, capitals, siege, siege_breach, war_edge,
+def _front_kernel(own, local, keys, momentum, base_defence, works, open_defence, capitals, siege, siege_breach, war_edge,
                   coarse_rate, fine_rate, scale, nbr8, best_p, best_owner):
     for i in prange(own.shape[0]):
         o = own[i]
@@ -154,7 +156,7 @@ def _front_kernel(own, local, keys, base_defence, works, open_defence, capitals,
             pos = np.searchsorted(keys, key)
             if pos >= keys.shape[0] or keys[pos] != key:
                 continue                         # not at war with each other
-            push = war_edge * np.log(max(local[nbr8[k, i]], 1e-9) / max(local[i], 1e-9))
+            push = war_edge * np.log(max(local[nbr8[k, i]], 1e-9) / max(local[i], 1e-9)) + momentum[pos]
             defence = base_defence[i] + works[i] * (1 - siege_breach * siege[a])
             if scale > 1:
                 q_open = coarse_rate / (1 + np.exp(min(max(-3 * (push - open_defence[i]), -50.0), 50.0)))
@@ -224,6 +226,11 @@ class States(System):
         # Hills cover a whole cell; a river line, walls or a capital only a ~50 km core of it.
         self.hill_defence = (cfg.hill_defence * np.clip(slope / 30, 0, 1.5)).astype(np.float32)
         self.river_defence = (cfg.river_defence * river).astype(np.float32)
+        # Natural lands (systems/lands.py) and how much of a barrier each cell edge is: a
+        # range, an escarpment, a great river (sea edges are counted apart).
+        self.lands = natural_lands(world, cfg)
+        self.elev = np.maximum(world.elevation_m, 0).astype(np.float32)
+        self.water = world.ocean | world.lake
 
         state.add_layer("state", np.uint16, record="changes")
         state.add_layer("ranking", np.float32, record="snapshot")
@@ -245,6 +252,15 @@ class States(System):
         self.drive = np.zeros(1)          # drive to expand (0..1): high in a young dynasty
         self.gained = np.zeros(1)         # recent gains still being digested (share of the state)
         self.surge_until = np.zeros(1)    # nomad states: year their steppe surge ends (0 = none)
+        self.depleted = np.zeros(1)       # share of a state's armies lost in battle, not yet made good
+        self.tactics = np.zeros(1, np.int64)   # by state: tactics it fights with (bits of battle.TACTICS)
+        self.adapted = np.zeros(1, np.int64)   # ... and enemy tactics it has learnt to meet
+        state.tables["tactics"] = []           # each tactic found: {tactic, state, year}
+        state.saved_tables.add("tactics")
+        self.battle_rules = BattleRules(morale_weight=cfg.battle_morale, luck=cfg.battle_luck,
+                                        tactic_edge=cfg.tactic_edge,
+                                        winner_loss=cfg.battle_winner_loss, loser_loss=cfg.battle_loser_loss,
+                                        rout_loss=cfg.battle_rout_loss)
         self._migrated = set()            # great droughts that have already driven a migration
         self._drought_area = {}           # each great drought's land, worked out once
         self.ruler_culture = np.zeros(1, np.int64)
@@ -303,6 +319,11 @@ class States(System):
         surging = self.surge_until[:n] > state.year
         if surging.any():
             self.military = np.where(surging, self.military * cfg.surge_military, self.military)
+        # Armies broken in battle are made good only as new men are raised and trained.
+        self.men = military_sum
+        self.horse_share = np.where(self.people > 0, (military_sum / np.maximum(self.people, 1e-9) - 1)
+                                    / max(cfg.herder_military, 1e-9), 0.0)
+        self.military = self.military * (1 - self.depleted[:n])
         self.power = self.military * self.cohesion[:n]
         # Vassals pay tribute and send levies: part of their strength is their overlord's.
         vs = np.flatnonzero(self.overlord[:n] > 0)
@@ -315,6 +336,12 @@ class States(System):
             p_share = self.people / max(float(self.people.sum()), 1e-9)
             ratio = t_share / np.maximum(p_share, 1e-9)
             self.power = self.power * (1 + cfg.trade_power * np.clip(ratio - 1, -0.5, 1.0))
+        # Mines: a state working much of the world's ore, gold and silver pays more soldiers.
+        mines = state.cells.get("mines")
+        if mines is not None and cfg.mine_power > 0 and float(mines.sum()) > 0:
+            m_share = np.bincount(flat, weights=mines.ravel(), minlength=n)[:n] / float(mines.sum())
+            p_share = self.people / max(float(self.people.sum()), 1e-9)
+            self.power = self.power * (1 + cfg.mine_power * np.clip(m_share / np.maximum(p_share, 1e-9) - 1, -0.5, 1.0))
         self.reach = cfg.reach_km * (1 + cfg.reach_growth * np.log10(1 + self.people / 1e5))
         # The technology of rule carries a state's grip further.
         self.reach *= (1 + cfg.writing_reach * knows["writing"] + cfg.roads_reach * knows["roads"]
@@ -408,6 +435,7 @@ class States(System):
         self._ranking(state)
         self._form(state)
         self._refresh_new(state)
+        self._battles(state)
         rounds = rounds_for(self.scale)         # fronts cross more cells on fine maps
         for k in range(rounds):
             if k:
@@ -904,6 +932,9 @@ class States(System):
         self.drive[sid] = self.rng.uniform(0.5, 1.0)         # a new state (or dynasty) is eager
         self.gained[sid] = 0.0
         self.ruler_culture[sid] = culture
+        # A breakaway keeps its parent's ways of war (its soldiers were the parent's).
+        self.tactics[sid] = self.tactics[parent] if parent is not None and parent < len(self.tactics) else 0
+        self.adapted[sid] = self.adapted[parent] if parent is not None and parent < len(self.adapted) else 0
         own.flat[cells] = sid
         own.flat[cell] = sid if pop.flat[cell] > 0 else own.flat[cell]
         self._distances(state, only=sid)
@@ -918,6 +949,9 @@ class States(System):
             self.gained = np.concatenate([self.gained, np.zeros(extra)])
             self.ruler_culture = np.concatenate([self.ruler_culture, np.zeros(extra, np.int64)])
             self.surge_until = np.concatenate([self.surge_until, np.zeros(extra)])
+            self.depleted = np.concatenate([self.depleted, np.zeros(extra)])
+            self.tactics = np.concatenate([self.tactics, np.zeros(extra, np.int64)])
+            self.adapted = np.concatenate([self.adapted, np.zeros(extra, np.int64)])
         if len(self.overlord) < n:
             extra = n - len(self.overlord) + 64
             self.overlord = np.concatenate([self.overlord, np.zeros(extra, np.int64)])
@@ -1110,7 +1144,7 @@ class States(System):
         gov = state.tables.get("government")
         if gov is not None:
             gov.crisis(int(loser), 1.0)
-        if share >= cfg.peace_crush or war.get("capital_fell"):
+        if share >= cfg.peace_crush or war.get("capital_fell") or war.get("decisive"):
             whole = self.people[winner] + self.people[loser] if max(winner, loser) < len(self.people) else 1e18
             if whole <= self.hold[winner] * cfg.peace_annex_hold and self.overlord[winner] == 0:
                 mask = own == loser
@@ -1133,6 +1167,19 @@ class States(System):
                     grow |= shift(near, dy, dx)
                 near = grow
             take = near & (own == loser)
+            # ... and the mines a little beyond (the winner marched for them).
+            mines = state.cells.get("mines")
+            if mines is not None and cfg.resource_war > 0:
+                far = near.copy()
+                for _ in range(r):
+                    grow = far.copy()
+                    for dy, dx in DIRECTIONS4:
+                        grow |= shift(far, dy, dx)
+                    far = grow
+                won_mines = far & (own == loser) & (mines > 0)
+                take |= won_mines
+            else:
+                won_mines = np.zeros_like(take)
             take.flat[records[loser]["capital"]] = False
             if take.any() and take.sum() < 0.5 * lost:
                 own[take] = winner
@@ -1140,16 +1187,155 @@ class States(System):
                 self._patch_distances(state, take)
                 towns = [self._place_name(state, int(c)) for c in np.flatnonzero(take.ravel())]
                 towns = [t for t in towns if t][:3]
+                if self._notable(winner, loser) and (won_mines & take).any():
+                    state.event("war", f"The {records[winner]['title']} seizes the mines of the {records[loser]['title']}.",
+                                war=war["id"])
                 if self._notable(winner, loser):
                     where = (" " + ", ".join(towns[:-1]) + (" and " if len(towns) > 1 else "") + towns[-1]) if towns else " border districts"
                     state.event("war", f"By the peace of {real_label(state.year)}, the {records[loser]['title']} cedes"
                                        f"{where} to the {records[winner]['title']}.", war=war["id"])
 
     def _war_keys(self):
+        """Attacker-defender keys of every pair at war (both ways), sorted, and the push the
+        war's last battles give the first of each pair against the second."""
         if not self.pair_war:
-            return np.zeros(0, np.int64)
+            return np.zeros(0, np.int64), np.zeros(0)
         pairs = np.array(list(self.pair_war.keys()), np.int64)
-        return np.concatenate([pairs[:, 0] * 65536 + pairs[:, 1], pairs[:, 1] * 65536 + pairs[:, 0]])
+        mom = np.zeros(len(pairs))
+        for i, (a, b) in enumerate(self.pair_war.keys()):
+            war = self.wars.get(self.pair_war[(a, b)])
+            if war is not None and war["_momentum"]:
+                mom[i] = war["_momentum"] * (1 if a in war["attackers"] else -1)
+        keys = np.concatenate([pairs[:, 0] * 65536 + pairs[:, 1], pairs[:, 1] * 65536 + pairs[:, 0]])
+        mom = np.concatenate([mom, -mom])
+        order = np.argsort(keys)
+        return keys[order], mom[order]
+
+    def _battles(self, state):
+        """Pitched battles. Now and then in each war the main armies of two enemies meet on
+        their front; the side that breaks loses much of its army, and the winner's men push
+        the front for some years after (a won battle opens the land behind it). Armies lost
+        are made good over years. Also used by the game's field armies (histsim.battle)."""
+        cfg = state.config
+        dt = self.every
+        n = len(self.people)
+        self.depleted[:n] *= np.exp(-dt / cfg.battle_recovery_years)
+        if not self.wars or cfg.battle_years <= 0:
+            return
+        own = state.cells["state"]
+        records = state.tables["states"]
+        rulers = state.tables.get("rulers_system")
+        dist = state.cells["state_distance"]
+        for war in self.wars.values():
+            war["_momentum"] *= np.exp(-dt / cfg.battle_momentum_years)
+            if self.rng.random() >= 1 - np.exp(-dt / cfg.battle_years):
+                continue
+            pairs = [(a, d) for a in war["attackers"] for d in war["defenders"]
+                     if records[a]["ended"] is None and records[d]["ended"] is None and a < n and d < n]
+            if not pairs:
+                continue
+            a, d = pairs[int(self.rng.integers(len(pairs)))]
+            # The field: a cell of the defender's on its border with the attacker.
+            mine = own == d
+            front = np.zeros_like(mine)
+            theirs = own == a
+            for dy, dx in DIRECTIONS4:
+                front |= mine & shift(theirs, dy, dx)
+            cells = np.flatnonzero(front)
+            if not len(cells):
+                continue
+            c = int(cells[int(self.rng.integers(len(cells)))])
+            # Each army's march: the travel distance from its capital to its side of the field.
+            nb = self._nbr8(own.shape)[:4, c]
+            far_a = min((float(dist.flat[j]) for j in nb if own.flat[j] == a), default=float(dist.flat[c]))
+            fa = self._force(a, far_a, rulers)
+            fd = self._force(d, float(dist.flat[c]), rulers)
+            ground = Ground(open=float(np.clip(1 - self.hill_defence.flat[c] / max(cfg.hill_defence, 1e-9), 0, 1)),
+                            defence=float(self.defence.flat[c]))
+            res = battle(fa, fd, ground, self.battle_rules, self.rng)
+            self._learn(state, a, d, res.attacker_won)
+            war["battles"] += 1
+            war["battles_won"] += int(res.attacker_won)
+            # The winner's push along the war's fronts, the more the worse the loser broke.
+            sign = 1 if a in war["attackers"] else -1
+            war["_momentum"] = sign * (1 if res.attacker_won else -1) * cfg.battle_momentum * np.tanh(res.margin)
+            war["_weariness"] += cfg.battle_weariness * np.tanh(res.margin)
+            war["_score"] += sign * (1 if res.attacker_won else -1) * res.margin
+            for s, loss in ((a, res.attacker_loss), (d, res.defender_loss)):
+                self.depleted[s] = 1 - (1 - self.depleted[s]) * (1 - cfg.battle_army_share * loss)
+            if res.margin > cfg.battle_notable_margin and self._notable(a, d):
+                win, lose = (a, d) if res.attacker_won else (d, a)
+                place = self._place_name(state, c)
+                where = f" at {place}" if place else ""
+                state.event("war", f"The {records[win]['title']} routs the {records[lose]['title']}{where}.",
+                            war=war["id"])
+
+    def _force(self, s, far, rulers):
+        """A state's main army on a field `far` km of travel from its capital: its men thinned
+        with that distance (as its strength is along its borders), their quality (weapons, a
+        martial people and ruler), its general and its will to stand."""
+        men = float(self.men[s]) * (1 - float(self.depleted[s]))
+        quality = float(self.military[s] / max(men, 1e-9))
+        commander = 1.0
+        if rulers is not None and s < len(rulers.general):
+            commander = float(rulers.general[s])
+            quality /= commander
+        if not np.isfinite(far):
+            far = 1e9
+        men *= float(np.exp(-far / max(float(self.reach[s]), 1.0)))
+        return Force(men=men, quality=quality, commander=commander, morale=float(self.cohesion[s]),
+                     tactics=tactic_set(self.tactics[s]), adapted=tactic_set(self.adapted[s]))
+
+    def _can_use(self, s, t):
+        """Whether state s has what tactic t needs."""
+        tac = TACTICS[t]
+        if any(not (k in self.knows and s < len(self.knows[k]) and self.knows[k][s] > 0) for k in tac.needs):
+            return False
+        if tac.horse > 0 and (s >= len(self.horse_share) or self.horse_share[s] < tac.horse):
+            return False
+        return bin(int(self.tactics[s]) & ~(1 << t)).count("1") >= tac.others
+
+    def _take_up(self, state, s, t, how, other=None):
+        """State s fights with tactic t from now on (found, copied); or, if it cannot, learns
+        at least to meet it."""
+        if self._can_use(s, t):
+            self.tactics[s] |= 1 << t
+            if how == "found":
+                state.tables["tactics"].append({"tactic": TACTICS[t].key, "state": int(s), "year": state.year})
+                if self._notable(s, s):
+                    rec = state.tables["states"][s]
+                    state.event("war", f"The armies of the {rec['title']} {TACTICS[t].verb}.")
+        else:
+            self.adapted[s] |= 1 << t
+
+    def _learn(self, state, a, d, attacker_won):
+        """After a battle: either side may find a new way of fighting (war is where tactics are
+        found), and each may learn the other's: the beaten side readily, the victor less."""
+        cfg = state.config
+        for s, won in ((a, attacker_won), (d, not attacker_won)):
+            for t, tac in enumerate(TACTICS):
+                if not (self.tactics[s] >> t) & 1 and self.rng.random() < 1 / tac.rarity and self._can_use(s, t):
+                    self._take_up(state, s, t, "found")
+        for s, o, won in ((a, d, attacker_won), (d, a, not attacker_won)):
+            new = int(self.tactics[o]) & ~int(self.tactics[s]) & ~int(self.adapted[s])
+            for t in range(len(TACTICS)):
+                if (new >> t) & 1 and self.rng.random() < (cfg.tactic_learn_won if won else cfg.tactic_learn_lost):
+                    self._take_up(state, s, t, "copied")
+
+    def _spread_tactics(self, state, borders):
+        """In peace too, ways of war cross borders (mercenaries, envoys, watching a neighbour's
+        wars), slowly: each tactic a neighbour has is taken up (or learnt to meet) over about
+        tactic_spread_years."""
+        cfg = state.config
+        if cfg.tactic_spread_years <= 0:
+            return
+        p = 1 - np.exp(-cfg.decision_years / cfg.tactic_spread_years)
+        for (a, b) in borders:
+            for s, o in ((a, b), (b, a)):
+                new = int(self.tactics[o]) & ~int(self.tactics[s]) & ~int(self.adapted[s])
+                for t in range(len(TACTICS)):
+                    if (new >> t) & 1 and self.rng.random() < p:
+                        self._take_up(state, s, t, "copied")
 
     def _fight(self, state, rounds=1):
         """Along every front, cells may change hands."""
@@ -1159,7 +1345,7 @@ class States(System):
         dt = self.every
         own = state.cells["state"]
         pop = state.cells["population"]
-        keys = self._war_keys()
+        keys, momentum = self._war_keys()
         size = state.cells.get("settlement")
         town = np.log1p(size / 2000) if size is not None else 0
         records = state.tables["states"]
@@ -1184,7 +1370,7 @@ class States(System):
         # likeliest attacker is kept. Compiled, cell by cell.
         best_p = np.zeros(own.shape, np.float32)
         best_owner = np.zeros_like(own)
-        _front_kernel(own.ravel(), self.local.ravel(), np.sort(keys), np.ascontiguousarray(base_defence).ravel(),
+        _front_kernel(own.ravel(), self.local.ravel(), keys, momentum, np.ascontiguousarray(base_defence).ravel(),
                       np.ascontiguousarray(works, np.float64).ravel(), np.ascontiguousarray(open_defence).ravel(),
                       capitals.ravel(), siege.astype(np.float64), cfg.siege_breach, cfg.war_edge,
                       cfg.war_rate * dt, cfg.war_rate / (self.scale * rounds) * dt, self.scale, self._nbr8(own.shape),
@@ -1311,33 +1497,84 @@ class States(System):
 
     # ------------------------------------------------------------ decisions
     def _borders(self, state):
-        """Pairs of neighbouring states: border length and each side's strength on it."""
+        """Pairs of neighbouring states: border length, each side's strength on it, and the
+        people in each side's border cells (counted once per neighbouring cell across)."""
         own = state.cells["state"]
-        a_list, b_list, la, lb = [], [], [], []
+        # Mines within a few days' march of each border cell (what a war there could win).
+        mines = state.cells.get("mines")
+        if mines is not None and float(mines.max()) > 0:
+            # ... the richest mine of the border cell's own state within `cede_km` of it.
+            r = max(1, int(round(self.cfg.cede_km / state.world.grid.km_per_px)))
+            near = np.where(own > 0, mines, 0).astype(np.float32)
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    if (dy or dx) and dy * dy + dx * dx <= r * r:
+                        near = np.maximum(near, np.where(shift(own, dy, dx) == own, shift(mines, dy, dx), 0))
+        else:
+            near = np.zeros(own.shape, np.float32)
+        a_list, b_list, la, lb, pa, ma, mb = [], [], [], [], [], [], []
         for dy, dx in ((0, 1), (1, 0)):
             other = shift(own, dy, dx)
             m = (own > 0) & (other > 0) & (own != other)
             if m.any():
                 a_list.append(own[m]); b_list.append(other[m])
                 la.append(self.local[m]); lb.append(shift(self.local, dy, dx)[m])
+                pa.append(self._edge_barrier(dy, dx)[m])
+                ma.append(near[m]); mb.append(shift(near, dy, dx)[m])
         if not a_list:
             return {}
         a, b = np.concatenate(a_list).astype(np.int64), np.concatenate(b_list).astype(np.int64)
         la, lb = np.concatenate(la), np.concatenate(lb)
+        pa = np.concatenate(pa)
+        ma, mb = np.concatenate(ma), np.concatenate(mb)
         lo, hi = np.minimum(a, b), np.maximum(a, b)
         l_lo = np.where(a == lo, la, lb)
         l_hi = np.where(a == lo, lb, la)
+        m_lo = np.where(a == lo, ma, mb)
+        m_hi = np.where(a == lo, mb, ma)
         key = lo * 65536 + hi
         uniq, inv, count = np.unique(key, return_inverse=True, return_counts=True)
         s_lo = np.bincount(inv, weights=l_lo)
         s_hi = np.bincount(inv, weights=l_hi)
-        return {(int(k // 65536), int(k % 65536)): (int(n), float(x), float(y))
-                for k, n, x, y in zip(uniq, count, s_lo, s_hi)}
+        bar = np.bincount(inv, weights=pa)
+        g_lo = np.zeros(len(uniq)); np.maximum.at(g_lo, inv, m_lo)
+        g_hi = np.zeros(len(uniq)); np.maximum.at(g_hi, inv, m_hi)
+        return {(int(k // 65536), int(k % 65536)): (int(n), float(x), float(y), float(z), float(u), float(v))
+                for k, n, x, y, z, u, v in zip(uniq, count, s_lo, s_hi, bar, g_lo, g_hi)}
+
+    def _edge_barrier(self, dy, dx):
+        """0..1 per cell: how much of a barrier its edge with the cell `shift(.., dy, dx)` is:
+        hills on either side, a great river between them (one side on it, the other not: a
+        border across a valley is no river line), or a steep rise between them."""
+        cfg = self.cfg
+        hills = np.maximum(self.hill_defence, shift(self.hill_defence, dy, dx))
+        river = np.abs(self.river_defence - shift(self.river_defence, dy, dx))
+        d = np.maximum(hills, river) / cfg.border_barrier_defence
+        rise = np.abs(self.elev - shift(self.elev, dy, dx)) / cfg.border_barrier_rise_m
+        return np.clip(np.maximum(d, rise), 0, 1).astype(np.float32)
+
+    def _edges(self, state, n):
+        """Per state: its outer edge (cell edges onto anything not its own), and how much of
+        that edge is natural (sea counts in full, land edges by _edge_barrier)."""
+        own = state.cells["state"]
+        edges = np.zeros(n)
+        natural = np.zeros(n)
+        for dy, dx in DIRECTIONS4:
+            other = shift(own, dy, dx)
+            m = (own > 0) & (other != own)
+            if not m.any():
+                continue
+            sea = shift(self.water, dy, dx)
+            val = np.where(sea, 1.0, self._edge_barrier(dy, dx))
+            edges += np.bincount(own[m], minlength=n)[:n]
+            natural += np.bincount(own[m], weights=val[m], minlength=n)[:n]
+        return edges, natural
 
     def _decide(self, state):
         cfg = state.config
         self._summary(state)              # include states founded this step
         borders = self._borders(state)
+        self._spread_tactics(state, borders)
         records = state.tables["states"]
         families = {}
         cultures = state.tables.get("cultures") or []
@@ -1345,9 +1582,25 @@ class States(System):
             c = records[sid]["culture"]
             families[sid] = cultures[c]["family"] if c and c < len(cultures) and cultures[c] else -sid
         neighbours = {}
-        for (a, b), (count, s_a, s_b) in borders.items():
-            neighbours.setdefault(a, []).append((b, count, s_a / max(s_b, 1e-9)))
-            neighbours.setdefault(b, []).append((a, count, s_b / max(s_a, 1e-9)))
+        for (a, b), (count, s_a, s_b, bar, mine_a, mine_b) in borders.items():
+            neighbours.setdefault(a, []).append((b, count, s_a / max(s_b, 1e-9), bar, mine_b))
+            neighbours.setdefault(b, []).append((a, count, s_b / max(s_a, 1e-9), bar, mine_a))
+        # Metals a state uses but does not mine (copper for copper workers, tin for bronze).
+        mining = state.tables.get("mining")
+        worked = mining.worked(state, len(self.people)) if mining is not None else np.zeros(len(self.people), np.int64)
+        from .mining import BIT as MINE_BIT
+        uses = (np.where(self.knows["copper"] > 0, 1 << MINE_BIT["copper"], 0)
+                | np.where(self.knows["bronze"] > 0, 1 << MINE_BIT["tin"], 0)).astype(np.int64)
+        uses = np.concatenate([uses, np.zeros(max(0, len(worked) - len(uses)), np.int64)])[:len(worked)]
+        lacks = uses & ~worked
+        # Natural lands: who holds how much of each (people), and each state's natural edge.
+        n_all = len(self.people)
+        held, land_total = land_shares(self.lands, state.cells["state"], state.cells["population"])
+        holds = {}                                   # state -> {land: share of the land's people}
+        for (land, sid_), v in held.items():
+            if sid_ and land_total[land] > 0:
+                holds.setdefault(sid_, {})[land] = (v / land_total[land], v)
+        edges, natural = self._edges(state, n_all)
         wars_of = {}
         for war in self.wars.values():
             for sid in war["attackers"] + war["defenders"]:
@@ -1385,9 +1638,25 @@ class States(System):
                             aggression=temper, wars=wars_of.get(sid, 0),
                             diplomacy=float(rulers.factor("diplomacy", [sid], cfg.ruler_diplomacy)[0])
                             if rulers is not None else 1.0)
-            for other, count, ratio in nbs:
+            mine = holds.get(sid, {})
+            for other, count, ratio, bar, their_mines in nbs:
                 pair = (min(sid, other), max(sid, other))
+                # The whole land: the largest share we hold of a land they also hold part of.
+                claim, inside = 0.0, False
+                for land, (theirs, people) in holds.get(other, {}).items():
+                    ours = mine.get(land, (0.0, 0.0))[0]
+                    if ours >= cfg.land_claim_from and theirs >= 0.02 and ours > claim:
+                        claim = ours
+                        inside = people >= cfg.land_inside * max(self.people[other], 1.0)
+                # Natural borders: how open our border with them is, and how closed in their
+                # other edges are (taking them would give us a defensible line).
+                barrier = bar / max(count, 1)
+                rest = edges[other] - count if other < n_all else 0
+                closed = (natural[other] - bar) / rest if rest > 0 else 0.0
                 sit.neighbours.append(Neighbour(
+                    claim=claim, inside=inside, barrier=float(barrier), mines=float(their_mines),
+                    lack=bool(sid < len(lacks) and other < len(worked) and lacks[sid] & worked[other]),
+                    pull=float((1 - barrier) * np.clip(closed, 0, 1)),
                     id=other, border=count * self.scale, ratio=ratio, at_war=pair in self.pair_war,
                     truce=self.truces.get(pair, -1) > year,
                     allied=self.alliances.get(pair, -1) > year or bool(
@@ -1447,7 +1716,7 @@ class States(System):
         war = {"id": len(state.tables["wars"]), "attackers": side_a,
                "defenders": side_d,
                "started": year, "ended": None, "outcome": None, "net": 0, "cells": 0,
-               "capital_fell": False, "_weariness": 0.0}
+               "capital_fell": False, "_weariness": 0.0, "battles": 0, "battles_won": 0, "_momentum": 0.0, "_score": 0.0}
         state.tables["wars"].append(war)
         self.wars[war["id"]] = war
         for a in war["attackers"]:
@@ -1485,6 +1754,14 @@ class States(System):
                 continue
             war["ended"] = state.year
             net = war["net"]
+            # Where the fronts hardly moved, the battles set the terms: a beaten army leaves its
+            # land open, and the beaten king treats (Narmer, Mentuhotep and Ahmose won Egypt
+            # in the field; so did the Sumerian kings their rivals' cities).
+            score = war.get("_score", 0.0)
+            if net == 0 and abs(score) >= cfg.battle_terms:
+                net = 1 if score > 0 else -1
+                war["net"] = net
+                war["decisive"] = abs(score) >= cfg.battle_crush
             a, d = war["attackers"][0], war["defenders"][0]
             war["outcome"] = "attacker" if net > 0 else "defender" if net < 0 else "stalemate"
             for x in war["attackers"]:
