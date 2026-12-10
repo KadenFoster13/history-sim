@@ -36,6 +36,8 @@ class Neighbour:
     pull: float = 0.0           # taking them would give us a natural border (their other edges closed in, ours open)
     mines: float = 0.0          # the richest mine of theirs within a few days' march of our border (yield)
     lack: bool = False          # they work a metal we use but do not mine (tin for our bronze)
+    restore: float = 0.0        # our claim on land of theirs that our realm (or the one we succeed) once ruled
+    restore_inside: bool = False  # ... and they live mostly in that land
 
 
 @dataclass
@@ -85,8 +87,10 @@ class StateAI:
                     desire += cfg.peer_rivalry * s.aggression
                 # The whole land: a ruler who holds most of a natural land wants the rest (the Two
                 # Lands of Egypt, Sumer and Akkad, all under heaven), however short the border.
-                if nb.claim > 0:
-                    desire += cfg.land_claim * nb.claim * s.aggression
+                # Claims: land our realm (or the realm we succeed) once ruled (the reunifications
+                # of Egypt and China, Justinian's reconquest). Whichever pull is stronger counts.
+                if nb.claim > 0 or nb.restore > 0:
+                    desire += max(cfg.land_claim * nb.claim, cfg.claim_war * nb.restore) * s.aggression
                 # A natural border: a weaker neighbour whose land runs up to sea, mountains or
                 # desert is worth taking to hold that line (Rome to the Rhine and Danube).
                 if nb.pull > 0 and nb.ratio >= 1:
@@ -106,7 +110,9 @@ class StateAI:
                     actions.append(("war", best.id))
         for nb in s.neighbours:                           # small neighbours may submit
             # A neighbour living inside a land we mostly hold submits sooner (the land is ours).
-            need = cfg.land_submit_ratio if (nb.inside and nb.claim >= cfg.land_claim_from) else cfg.submit_ratio
+            need = (cfg.land_submit_ratio if ((nb.inside and nb.claim >= cfg.land_claim_from)
+                                              or (nb.restore_inside and nb.restore >= cfg.claim_from))
+                    else cfg.submit_ratio)
             if (not nb.at_war and nb.ratio >= need and nb.threat <= 1 / need
                     and self.rng.random() < cfg.submit_chance * s.diplomacy):
                 actions.append(("annex", nb.id))

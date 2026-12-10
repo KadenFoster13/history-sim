@@ -66,6 +66,7 @@ from .geo import strait as geo_strait
 from .geo import (DIRECTIONS4, ShelfSource, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
                   great_circle_km, land_now)
 from .government import title_of
+from .claims import ClaimMemory
 from .lands import land_shares, natural_lands
 from .population import FARMING, FORAGING, HERDING, TRAVEL, _by_biome
 
@@ -257,6 +258,12 @@ class States(System):
         self.adapted = np.zeros(1, np.int64)   # ... and enemy tactics it has learnt to meet
         state.tables["tactics"] = []           # each tactic found: {tactic, state, year}
         state.saved_tables.add("tactics")
+        # Claims (systems/claims.py): the realm each cell remembers, and who claims it.
+        self.memory = ClaimMemory(self.n)
+        self._claim_now = {}                   # (claimant, holder) -> claim strength, this decision
+        self._claimed = {}                     # claimant -> realms it claims
+        state.tables["restorations"] = []      # {year, state, realm, share}
+        state.saved_tables.add("restorations")
         self.battle_rules = BattleRules(morale_weight=cfg.battle_morale, luck=cfg.battle_luck,
                                         tactic_edge=cfg.tactic_edge,
                                         winner_loss=cfg.battle_winner_loss, loser_loss=cfg.battle_loser_loss,
@@ -1138,6 +1145,7 @@ class States(System):
         own = state.cells["state"]
         lost = int((own == loser).sum())
         share = net / max(lost + net, 1)
+        self.memory.spend(int(loser), int(winner), state.year, cfg)   # its claims on the winner are spent
         self.cohesion[winner] = min(1.0, self.cohesion[winner] + cfg.win_cohesion)
         self.drive[winner] = min(1.0, self.drive[winner] + cfg.win_drive)
         self.cohesion[loser] = max(0.02, self.cohesion[loser] - cfg.win_cohesion)
@@ -1157,31 +1165,43 @@ class States(System):
             else:
                 self._make_vassal(state, int(loser), int(winner), "defeated")
             return
-        if share >= cfg.peace_cede:
+        if share >= cfg.peace_cede or war.get("battle_won"):
             # Border districts: the loser's land within a few days' march of the winner's.
             r = max(1, int(round(cfg.cede_km / (state.world.grid.km_per_px))))
             near = own == winner
-            for _ in range(r):
+            ring = np.where(near, 0, r + 1)          # marches from the winner's land
+            for k in range(1, r + 1):
                 grow = near.copy()
                 for dy, dx in DIRECTIONS4:
                     grow |= shift(near, dy, dx)
+                ring[grow & ~near] = k
                 near = grow
             take = near & (own == loser)
             # ... and the mines a little beyond (the winner marched for them).
+            far = near.copy()
+            for _ in range(r):
+                grow = far.copy()
+                for dy, dx in DIRECTIONS4:
+                    grow |= shift(far, dy, dx)
+                far = grow
             mines = state.cells.get("mines")
             if mines is not None and cfg.resource_war > 0:
-                far = near.copy()
-                for _ in range(r):
-                    grow = far.copy()
-                    for dy, dx in DIRECTIONS4:
-                        grow |= shift(far, dy, dx)
-                    far = grow
                 won_mines = far & (own == loser) & (mines > 0)
                 take |= won_mines
             else:
                 won_mines = np.zeros_like(take)
+            # ... and land that remembers the winner's realm (it marched to win it back).
+            if self._claimed.get(winner):
+                take |= far & (own == loser) & self.memory.realm_cells(self._claimed[winner]).reshape(own.shape)
             take.flat[records[loser]["capital"]] = False
-            if take.any() and take.sum() < 0.5 * lost:
+            # A small loser cedes the districts nearest the winner, never half its land.
+            most = int(np.ceil(0.5 * lost)) - 1
+            if take.sum() > most:
+                cells = np.flatnonzero(take.ravel())
+                keep = cells[np.argsort(ring.ravel()[cells], kind="stable")[:max(most, 0)]]
+                take = np.zeros_like(take)
+                take.flat[keep] = True
+            if take.any():
                 own[take] = winner
                 self._gain(np.full(int(take.sum()), winner))
                 self._patch_distances(state, take)
@@ -1195,6 +1215,29 @@ class States(System):
                     state.event("war", f"By the peace of {real_label(state.year)}, the {records[loser]['title']} cedes"
                                        f"{where} to the {records[winner]['title']}.", war=war["id"])
 
+    def _restorations(self, state, held_share, realm_total):
+        """A state seated in a fallen realm's land that holds most of its people restores it
+        (the Middle and New Kingdoms of Egypt, the Sui and Song): its rulers gain legitimacy."""
+        cfg = state.config
+        records = state.tables["states"]
+        mem = self.memory
+        for (c, r), ours in held_share.items():
+            if (c == r or ours < cfg.claim_restore_share or r in mem.restored
+                    or records[r]["ended"] is None or mem.realm[records[c]["capital"]] != r
+                    or realm_total.get(r, 0.0) < cfg.claim_min_people):
+                continue
+            mem.restored[r] = state.year
+            back = mem.realm == r
+            mem.realm[back] = c
+            mem.until[back] = state.year
+            mem.size[back] = np.maximum(mem.size[back], self.people[c])
+            self.cohesion[c] = min(1.0, self.cohesion[c] + cfg.claim_restore_cohesion)
+            state.tables["restorations"].append({"year": state.year, "state": int(c), "realm": int(r),
+                                                 "share": round(float(ours), 3)})
+            if self._notable(c, c):
+                state.event("state", f"The {records[c]['title']} restores the realm of the "
+                                     f"{records[r]['title']}.", state_id=int(c), realm=int(r))
+
     def _war_keys(self):
         """Attacker-defender keys of every pair at war (both ways), sorted, and the push the
         war's last battles give the first of each pair against the second."""
@@ -1204,8 +1247,13 @@ class States(System):
         mom = np.zeros(len(pairs))
         for i, (a, b) in enumerate(self.pair_war.keys()):
             war = self.wars.get(self.pair_war[(a, b)])
-            if war is not None and war["_momentum"]:
-                mom[i] = war["_momentum"] * (1 if a in war["attackers"] else -1)
+            if war is None:
+                continue
+            sign = 1 if a in war["attackers"] else -1
+            if war["_momentum"]:
+                mom[i] = war["_momentum"] * sign
+            if war.get("_claim") and {a, b} == {war["attackers"][0], war["defenders"][0]}:
+                mom[i] += war["_claim"] * sign
         keys = np.concatenate([pairs[:, 0] * 65536 + pairs[:, 1], pairs[:, 1] * 65536 + pairs[:, 0]])
         mom = np.concatenate([mom, -mom])
         order = np.argsort(keys)
@@ -1601,6 +1649,16 @@ class States(System):
             if sid_ and land_total[land] > 0:
                 holds.setdefault(sid_, {})[land] = (v / land_total[land], v)
         edges, natural = self._edges(state, n_all)
+        # Claims: who wants back land its realm (or the realm it succeeds) once ruled.
+        own_flat = state.cells["state"].ravel()
+        self.memory.update(own_flat.astype(np.int32), state.year, self.people, cfg)
+        alive = set(self.alive_ids())
+        writing = self.knows["writing"]
+        written = {c: bool(c < len(writing) and writing[c] > 0) for c in alive}
+        restore, restore_in, self._claimed, held_share, realm_total = self.memory.claims(
+            own_flat, state.cells["population"].ravel(), state.year, records, alive, written, cfg)
+        self._claim_now = restore
+        self._restorations(state, held_share, realm_total)
         wars_of = {}
         for war in self.wars.values():
             for sid in war["attackers"] + war["defenders"]:
@@ -1655,6 +1713,9 @@ class States(System):
                 closed = (natural[other] - bar) / rest if rest > 0 else 0.0
                 sit.neighbours.append(Neighbour(
                     claim=claim, inside=inside, barrier=float(barrier), mines=float(their_mines),
+                    restore=float(restore.get((sid, other), 0.0)),
+                    restore_inside=bool(restore_in.get((sid, other), 0.0)
+                                        >= cfg.land_inside * max(self.people[other], 1.0)),
                     lack=bool(sid < len(lacks) and other < len(worked) and lacks[sid] & worked[other]),
                     pull=float((1 - barrier) * np.clip(closed, 0, 1)),
                     id=other, border=count * self.scale, ratio=ratio, at_war=pair in self.pair_war,
@@ -1716,7 +1777,10 @@ class States(System):
         war = {"id": len(state.tables["wars"]), "attackers": side_a,
                "defenders": side_d,
                "started": year, "ended": None, "outcome": None, "net": 0, "cells": 0,
-               "capital_fell": False, "_weariness": 0.0, "battles": 0, "battles_won": 0, "_momentum": 0.0, "_score": 0.0}
+               "capital_fell": False, "_weariness": 0.0, "battles": 0, "battles_won": 0, "_momentum": 0.0, "_score": 0.0,
+               "claim": round(float(self._claim_now.get((attacker, defender), 0.0)), 3)}
+        # Land that remembers the attacker's realm welcomes it back: its fronts push harder.
+        war["_claim"] = state.config.claim_front * war["claim"]
         state.tables["wars"].append(war)
         self.wars[war["id"]] = war
         for a in war["attackers"]:
@@ -1761,6 +1825,7 @@ class States(System):
             if net == 0 and abs(score) >= cfg.battle_terms:
                 net = 1 if score > 0 else -1
                 war["net"] = net
+                war["battle_won"] = True        # won in the field: terms as for a clear win
                 war["decisive"] = abs(score) >= cfg.battle_crush
             a, d = war["attackers"][0], war["defenders"][0]
             war["outcome"] = "attacker" if net > 0 else "defender" if net < 0 else "stalemate"

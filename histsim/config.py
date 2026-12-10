@@ -361,6 +361,22 @@ class SimConfig:
     land_claim_from: float = 0.4        # ... once we hold this share of its people
     land_inside: float = 0.8            # a neighbour with this share of its people in that land lives inside it ...
     land_submit_ratio: float = 3.0      # ... and submits at this strength ratio (else submit_ratio)
+    # Claims (systems/claims.py): land remembers the realm that ruled it; its heirs want it back.
+    claim_hold_years: float = 50.0      # a realm must rule a cell this long to be remembered there
+    claim_min_people: float = 150_000.0  # ... and be this big (a kingdom); smaller realms leave no claim
+    claim_replace: float = 1.0          # a later realm replaces it in memory only if this x as big as it was ...
+    claim_forget_years: float = 400.0   # ... or once it is this long gone
+    claim_min_share: float = 1.0        # ... and its remembered land hold this x claim_min_people now
+    claim_from: float = 0.1             # a claimant holding this share of the old realm's people claims the rest
+    claim_min_held: float = 0.02        # ... from a neighbour holding at least this share of it
+    claim_war: float = 0.4              # war desire x temper x claim strength (the larger of this and land_claim)
+    claim_fade_years: float = 150.0     # oral memory: a claim fades e-fold in this many years after the land is lost
+    claim_fade_written_years: float = 600.0  # ... where the claimant writes (king lists, chronicles)
+    claim_spent: float = 0.5            # a war lost to the holder halves the claim on its land ...
+    claim_spent_years: float = 100.0    # ... which comes back over this many years
+    claim_front: float = 0.3            # x claim strength: extra push of the claimant's fronts (its old subjects)
+    claim_restore_share: float = 0.8    # an heir seated in a fallen realm holding this share of its people restores it
+    claim_restore_cohesion: float = 0.15  # ... and gains this much cohesion (legitimacy)
     border_pull: float = 0.2            # war desire for a weaker neighbour whose taking gives us a natural border
     border_restraint: float = 0.6       # a border wholly on a natural barrier cuts war desire by this share
     border_barrier_defence: float = 0.4 # an edge with this much defence (hills, a great river) is a full barrier ...
