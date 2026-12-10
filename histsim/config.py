@@ -437,7 +437,9 @@ class SimConfig:
     rebellion_years: float = 500.0
     collapse_cohesion: float = 0.10     # a big state whose cohesion falls below this falls apart
     collapse_min_cells: int = 30        # ... if it has at least this many cells
-    collapse_cells_per_successor: float = 30.0   # roughly one successor state per this many cells (2-8)     # typical wait before a restless region breaks away
+    collapse_keep: float = 0.45         # ... keeping the land nearest its capital up to this share of its people;
+    collapse_cells_per_successor: float = 60.0   # ... the rest splits into one successor per this many cells
+    collapse_max_successors: int = 4    # ... at most this many
     min_rebel_cells: int = 4            # smallest region that can break away
     kingdom_people: float = 150_000.0   # people for a state to count as a kingdom
     kingdom_capital_min: float = 10_000.0  # ... with a capital city at least this big (or twice the people)

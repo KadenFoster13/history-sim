@@ -2123,8 +2123,9 @@ class States(System):
 
     # --------------------------------------------------------- secessions
     def _collapses(self, state):
-        """A big state whose cohesion has run out falls apart at once into successor states,
-        each around one of its great towns (as empires broke up into kingdoms)."""
+        """A big state whose cohesion has run out falls apart at once: it keeps its heartland,
+        and its other provinces go their own ways as a few successor states, each around one
+        of its great towns (as empires broke up into kingdoms)."""
         cfg = state.config
         own = state.cells["state"]
         records = state.tables["states"]
@@ -2141,32 +2142,48 @@ class States(System):
             cells = np.setdiff1d(cells, freed)
             if not len(cells):
                 continue
-            k = int(np.clip(len(cells) * self.scale ** 2 / cfg.collapse_cells_per_successor, 2, 8))
             score = pop[cells] + (size.ravel()[cells] * 10 if size is not None else 0)
-            # Successor seats: the capital (or, if it has been lost, the greatest town left),
-            # then great towns far from those already chosen.
+            # The heartland holds: the old state keeps the land nearest its capital (or, if it
+            # has been lost, its greatest town left) up to `collapse_keep` of its people, as
+            # the Zhou kings kept their royal domain, the Abbasids Iraq, the Thebans Upper Egypt.
             capital = int(records[sid]["capital"])
             if not np.isin(capital, cells):
                 capital = int(cells[np.argmax(score)])
-            seeds = [capital]
-            gap = great_circle_km(self.xyz[cells], self.xyz[seeds[0]])
-            for _ in range(k - 1):
-                pick = cells[np.argmax(score * (gap > 250) * gap)] if (gap > 250).any() else None
-                if pick is None or pick in seeds:
-                    break
-                seeds.append(int(pick))
-                gap = np.minimum(gap, great_circle_km(self.xyz[cells], self.xyz[pick]))
-            if len(seeds) < 2:
-                continue
             sub = self.graph[cells][:, cells]
             local = {int(c): i for i, c in enumerate(cells)}
-            _, _, src = dijkstra(sub, directed=False, indices=[local[s] for s in seeds],
-                                 min_only=True, return_predecessors=True)
-            seat_of = {local[s]: s for s in seeds}
+            far = dijkstra(sub, directed=False, indices=local[capital])
+            # (provinces cut off from it, overseas or beyond others' land, are not heartland)
+            near = np.flatnonzero(np.isfinite(far))
+            order = near[np.argsort(far[near], kind="stable")]
+            held = np.cumsum(pop[cells][order])
+            n_keep = int(np.searchsorted(held, cfg.collapse_keep * pop[cells].sum())) + 1
+            keep = np.zeros(len(cells), bool)
+            keep[order[:n_keep]] = True
+            rest = cells[~keep]
+            if not len(rest):
+                continue
+            # The rest splits among a few successors (1-4), each around a great town far from
+            # the others and from the old capital.
+            k = int(np.clip(len(rest) * self.scale ** 2 / cfg.collapse_cells_per_successor, 1, cfg.collapse_max_successors))
+            r_score = pop[rest] + (size.ravel()[rest] * 10 if size is not None else 0)
+            gap = great_circle_km(self.xyz[rest], self.xyz[capital])
+            seeds = []
+            for _ in range(k):
+                pick = rest[np.argmax(r_score * gap)] if (gap > 0).any() else None
+                if pick is None or (seeds and gap[rest == pick][0] < 250):
+                    break
+                seeds.append(int(pick))
+                gap = np.minimum(gap, great_circle_km(self.xyz[rest], self.xyz[pick]))
+            if not seeds:
+                continue
+            sub = self.graph[rest][:, rest]
+            local = {int(c): i for i, c in enumerate(rest)}
+            dist, _, src = dijkstra(sub, directed=False, indices=[local[s] for s in seeds],
+                                    min_only=True, return_predecessors=True)
             cult = state.cells.get("culture")
             born = []
-            for seed in seeds[1:]:
-                part = cells[src == local[seed]]
+            for seed in seeds:
+                part = rest[(src == local[seed]) & np.isfinite(dist)]
                 if len(part) == 0:
                     continue
                 culture = int(np.argmax(np.bincount(cult.ravel()[part], weights=pop[part]))) if cult is not None else 0
