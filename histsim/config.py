@@ -381,6 +381,14 @@ class SimConfig:
     claim_front: float = 0.3            # x claim strength: extra push of the claimant's fronts (its old subjects)
     claim_restore_share: float = 0.8    # an heir seated in a fallen realm holding this share of its people restores it
     claim_restore_cohesion: float = 0.15  # ... and gains this much cohesion (legitimacy)
+    unity_claims: bool = True           # the Two Lands: a natural land once held whole is claimed whole by those seated in it
+    unity_share: float = 0.8            # ... held whole: one realm holds this share of its people
+    unity_hold_years: float = 50.0      # ... for this long
+    unity_claim_from: float = 0.2       # ... a state seated in it holding this share of its people claims the rest
+    unity_fade_years: float = 300.0     # ... the memory fading e-fold in this many years since it was last whole,
+    unity_fade_written_years: float = 1500.0  # ... this many where the claimant writes
+    unity_vassal_share: float = 0.1     # a war for it won by this share of the loser's land makes a rival seated there a vassal
+    unity_integrate: float = 2.0        # ... and such vassals are absorbed this x as fast
     border_pull: float = 0.2            # war desire for a weaker neighbour whose taking gives us a natural border
     border_restraint: float = 0.6       # a border wholly on a natural barrier cuts war desire by this share
     border_barrier_defence: float = 0.4 # an edge with this much defence (hills, a great river) is a full barrier ...

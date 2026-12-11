@@ -269,6 +269,11 @@ class States(System):
         self.memory = ClaimMemory(self.n)
         self._claim_now = {}                   # (claimant, holder) -> claim strength, this decision
         self._claimed = {}                     # claimant -> realms it claims
+        # The Two Lands: natural lands once held whole remember it, and every state seated
+        # in one claims the rest (see _unity_claims).
+        self.united = {}                       # land -> last year one realm held it whole
+        self._uniting = {}                     # land -> (state holding it whole, since)
+        self._unity_now = {}                   # (claimant, holder) -> (strength, land), this decision
         state.tables["restorations"] = []      # {year, state, realm, share}
         state.saved_tables.add("restorations")
         self.battle_rules = BattleRules(morale_weight=cfg.battle_morale, luck=cfg.battle_luck,
@@ -1152,8 +1157,10 @@ class States(System):
             if self.rng.random() < 1 - np.exp(-revolt * cfg.admin_years):
                 self._free(state, int(v), "breaks free from")
                 continue
+            # A vassal seated in a land its overlord claims whole is absorbed sooner (the land is one).
+            rate = cfg.vassal_integrate * (cfg.unity_integrate if (int(o), int(v)) in self._unity_now else 1.0)
             if years >= cfg.vassal_integrate_years and over <= 1.0 and \
-                    self.rng.random() < 1 - np.exp(-cfg.vassal_integrate * cfg.admin_years / 100):
+                    self.rng.random() < 1 - np.exp(-rate * cfg.admin_years / 100):
                 mask = own == v
                 own[mask] = o
                 self._end_state(state, int(v), f"absorbed into the {records[o]['title']}")
@@ -1179,6 +1186,14 @@ class States(System):
         gov = state.tables.get("government")
         if gov is not None:
             gov.crisis(int(loser), 1.0)
+        # A war for the whole land: a rival seated in a land the winner claims whole yields as
+        # a vassal at a smaller loss (Thebes over the nomarchs and Herakleopolis).
+        unity = self._unity_now.get((int(winner), int(loser)))
+        if (unity is not None and share >= cfg.unity_vassal_share and share < cfg.peace_crush
+                and not (war.get("capital_fell") or war.get("decisive"))
+                and self.lands.flat[records[loser]["capital"]] == unity[1] and self.overlord[winner] == 0):
+            self._make_vassal(state, int(loser), int(winner), "defeated")
+            return
         if share >= cfg.peace_crush or war.get("capital_fell") or war.get("decisive"):
             whole = self.people[winner] + self.people[loser] if max(winner, loser) < len(self.people) else 1e18
             if whole <= self.hold[winner] * cfg.peace_annex_hold and self.overlord[winner] == 0:
@@ -1220,6 +1235,8 @@ class States(System):
             # ... and land that remembers the winner's realm (it marched to win it back).
             if self._claimed.get(winner):
                 take |= far & (own == loser) & self.memory.realm_cells(self._claimed[winner]).reshape(own.shape)
+            if unity is not None:                    # ... and the rest of the land it claims whole
+                take |= far & (own == loser) & (self.lands == unity[1])
             take.flat[records[loser]["capital"]] = False
             # A small loser cedes the districts nearest the winner, never half its land.
             most = int(np.ceil(0.5 * lost)) - 1
@@ -1241,6 +1258,53 @@ class States(System):
                     where = (" " + ", ".join(towns[:-1]) + (" and " if len(towns) > 1 else "") + towns[-1]) if towns else " border districts"
                     state.event("war", f"By the peace of {real_label(state.year)}, the {records[loser]['title']} cedes"
                                        f"{where} to the {records[winner]['title']}.", war=war["id"])
+
+    def _unity_update(self, holds, land_total, year, cfg):
+        """A natural land held whole (`unity_share` of its people) by one realm for
+        `unity_hold_years` remembers being one country; rival kingdoms do not efface it."""
+        top = {}
+        for sid, lands in holds.items():
+            for land, (share, _) in lands.items():
+                if share >= cfg.unity_share and land_total[land] >= cfg.claim_min_people:
+                    top[land] = sid
+        for land in list(self._uniting):
+            if top.get(land) != self._uniting[land][0]:
+                del self._uniting[land]
+        for land, sid in top.items():
+            if land not in self._uniting:
+                self._uniting[land] = (sid, year)
+            elif year - self._uniting[land][1] >= cfg.unity_hold_years:
+                self.united[land] = year
+
+    def _unity_claims(self, holds, records, alive, written, year, cfg):
+        """The Two Lands: every state seated in a land once held whole, holding `unity_claim_from`
+        of its people, claims the rest from the others there (Egypt's Intermediate Periods, the
+        Warring States), as strongly as the share it holds x how fresh the memory is (fading
+        e-fold over `unity_fade_years`, `unity_fade_written_years` where the claimant writes);
+        spent for a while by a war lost to the holder, as other claims."""
+        out = {}
+        if not self.united:
+            return out
+        by_land = {}
+        for sid, lands in holds.items():
+            for land, (share, _) in lands.items():
+                if land in self.united:
+                    by_land.setdefault(land, []).append((sid, share))
+        for land, rows in by_land.items():
+            age = max(year - self.united[land], 0)
+            for c, ours in rows:
+                if (ours < cfg.unity_claim_from or c not in alive
+                        or self.lands.flat[records[c]["capital"]] != land):
+                    continue
+                fade = cfg.unity_fade_written_years if written.get(c) else cfg.unity_fade_years
+                fresh = float(np.exp(-age / fade))
+                for h, theirs in rows:
+                    if h == c or theirs < cfg.claim_min_held:
+                        continue
+                    v = ours * fresh * self.memory.factor(c, h, year, cfg)
+                    if v > out.get((c, h), (0.0, 0))[0]:
+                        out[(c, h)] = (v, land)
+        return out
 
     def _restorations(self, state, held_share, realm_total):
         """A state seated in a fallen realm's land that holds most of its people restores it
@@ -1684,6 +1748,13 @@ class States(System):
         written = {c: bool(c < len(writing) and writing[c] > 0) for c in alive}
         restore, restore_in, self._claimed, held_share, realm_total = self.memory.claims(
             own_flat, state.cells["population"].ravel(), state.year, records, alive, written, cfg)
+        if cfg.unity_claims:
+            self._unity_update(holds, land_total, state.year, cfg)
+            self._unity_now = self._unity_claims(holds, records, alive, written, state.year, cfg)
+            for k, (v, land) in self._unity_now.items():
+                if v > restore.get(k, 0.0):
+                    restore[k] = v
+                    restore_in[k] = holds[k[1]][land][1]
         self._claim_now = restore
         self._restorations(state, held_share, realm_total)
         wars_of = {}
