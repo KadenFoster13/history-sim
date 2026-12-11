@@ -1383,6 +1383,19 @@ class Farming(System):
         island = self._island_mask
         unfarmed = people & ~farms & (share[self.landmass] < 0.25) & (self.landmass > 0) & island
         sailors = self.coastal              # paddled boats cross a strait; sails aren't needed
+        # Foragers who trade with farmers or herders within crop_exchange_km of travel (deserts on
+        # known routes, rivers by boat; mountains and jungle cost more, sea blocks) take up
+        # their crops and stock where these would feed them better than foraging: the Nile's
+        # foragers took wheat, barley, sheep and goats from the Levant across Sinai (the
+        # Fayum, ~5200 BCE); the Baltic's held out for a thousand years beside farmers.
+        foragers = (state.cells["subsistence"] == FORAGING) & people
+        f_share = cfg.forager_contact_share if foragers.any() else 0.0
+        if f_share > 0:
+            if getattr(self, "_contact_cost", None) is None:
+                from .contact import contact_travel
+                self._contact_cost = contact_travel(state.world, cfg)
+            from .contact import cost_reach
+            forage = state.cells["forager_capacity"] / np.maximum(self.area, 1e-6)
         for i in np.flatnonzero(self._present(tamed)):
             bit = np.uint32(1 << i)
             here = (tamed & bit) != 0
@@ -1401,10 +1414,32 @@ class Farming(System):
                 isle &= self._within(here & sailors, isle, radius)
             else:
                 isle = np.zeros_like(cand)
-            idx = np.flatnonzero(cand | isle)
+            fcand = np.zeros_like(cand)
+            if f_share > 0:
+                fcand = foragers & ~here & good & ~cand & ~isle
+                keep = here & farms
+                if fcand.any() and keep.any():
+                    fcand &= cost_reach(keep, self._contact_cost, radius)
+                else:
+                    fcand[:] = False
+            idx = np.flatnonzero(cand | isle | fcand)
             if not len(idx):
                 continue
-            chance = 1 - np.exp(-cfg.crop_exchange_rate * cfg.crop_exchange_every * self.suit[i].ravel()[idx])
+            rate = cfg.crop_exchange_rate * cfg.crop_exchange_every * self.suit[i].ravel()[idx]
+            fi = fcand.ravel()[idx]
+            if fi.any():
+                # Foragers take it up as readily as it would feed them better than foraging,
+                # with no floor: rich fishers and gatherers hold out.
+                _, iy, ix = distance_to(here)
+                t = idx[fi]
+                src = iy.ravel()[t] * tamed.shape[1] + ix.ravel()[t]
+                mat = 0.9 * maturity[i].ravel()[src]
+                if self.is_crop[i]:
+                    mat = mat * self._latitude_fit(cfg, src // tamed.shape[1], t // tamed.shape[1])
+                ratio = self._potential_at(cfg, i, t, mat) / np.maximum(forage.ravel()[t], 1e-6)
+                lure = np.clip((ratio - 1) / (cfg.farming_advantage - 1), 0, 1) * self._lead[i]
+                rate[fi] = rate[fi] * f_share * lure
+            chance = 1 - np.exp(-rate)
             take = idx[rng.random(len(idx)) < chance]
             if len(take):
                 tamed.ravel()[take] |= bit
@@ -1507,15 +1542,17 @@ class Farming(System):
                 self._pass_tropical(state, i, take, from_tropics[rng_index(t, take)])
                 self._first_landmass_events(state, i, take)
 
-    def _welcome_at(self, cfg, i, t, maturity, forage, farms_anything):
-        """`_welcome` for the flat cells `t` only."""
+    def _potential_at(self, cfg, i, t, maturity):
+        """`_potential` for the flat cells `t` only."""
         value = self.suit[i].ravel()[t] * maturity * self.food[i]
         if self.is_crop[i]:
             pot = cfg.farmer_density * value * self.arable.ravel()[t] * (1 + cfg.flood_yield * self.flood.ravel()[t])
-            pot = np.where(pot > 0, pot + cfg.fish_density * self.fish.ravel()[t], pot)   # farmers fish too
-        else:
-            pot = cfg.herder_density * np.minimum(value, 2.0) * self.grazing.ravel()[t]
-        ratio = pot / np.maximum(forage.ravel()[t], 1e-6)
+            return np.where(pot > 0, pot + cfg.fish_density * self.fish.ravel()[t], pot)   # farmers fish too
+        return cfg.herder_density * np.minimum(value, 2.0) * self.grazing.ravel()[t]
+
+    def _welcome_at(self, cfg, i, t, maturity, forage, farms_anything):
+        """`_welcome` for the flat cells `t` only."""
+        ratio = self._potential_at(cfg, i, t, maturity) / np.maximum(forage.ravel()[t], 1e-6)
         doubt = np.clip((ratio - 1) / (cfg.farming_advantage - 1), cfg.frontier_floor, 1) * self._lead[i]
         return np.where(farms_anything.ravel()[t], 1.0, doubt).astype(np.float32)
 

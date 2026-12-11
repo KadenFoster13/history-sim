@@ -30,6 +30,7 @@ from .geo import coast as geo_coast
 from .geo import DIRECTIONS4, cell_scale, great_circle_km, rounds_for, touches
 from .population import FARMING, HERDING
 from .settlements import _box
+from .contact import contact_travel, cost_reach as _cost_reach
 
 ALL = np.uint64(2 ** 64 - 1)
 SETTLED = 0.15          # farmland this intensive counts as settled farming (as in the viewer)
@@ -122,15 +123,7 @@ class Technology(System):
         self.xyz = np.stack(world.grid.xyz, axis=-1).reshape(-1, 3)
         land = ~world.ocean & ~world.lake
         self.land = land
-        # What crossing a cell costs those who carry knowledge (traders, herders, miners): the
-        # travel cost by biome and slope, as for armies, but deserts crossed on known routes
-        # (donkeys, later camels) at tech_desert_travel; great rivers carry them by boat.
-        from .population import TRAVEL, _by_biome
-        table = dict(TRAVEL, Desert=cfg.tech_desert_travel, **{"Salt flat": cfg.tech_desert_travel})
-        cost = _by_biome(world.biome, table, 1.5) * (1 + world.slope_m_per_km.astype(np.float32) / 40)
-        boats = cell_river_flow(world) > cfg.river_travel_flow
-        cost = np.where(boats, np.minimum(cost, cfg.river_travel), cost)
-        self.travel = np.where(land, cost, np.inf).astype(np.float64)
+        self.travel = contact_travel(world, cfg)     # what carrying knowledge across a cell costs
         # Neighbour cell of every cell in each direction (clamped at the poles, wrapping).
         index = np.arange(self.n).reshape(h, w)
         self.neighbours = np.stack([shift(index, dy, dx).ravel() for dy, dx in DIRECTIONS4])
@@ -471,48 +464,6 @@ class Technology(System):
         stats["technologies_most"] = int(count.max()) if len(count) else 0
         stats["technologies_mean"] = float((count * people).sum()) / total
         state.stats.update(stats)
-
-
-@njit(cache=True)
-def _cost_reach(src, cost, limit):
-    """Cells within `limit` travel (in plain-cell steps; a step costs the mean of its two
-    cells' costs, x1.41 on diagonals) of any source cell, by alternating raster sweeps
-    (longitude wraps; impassable cells cost inf)."""
-    h, w = src.shape
-    d = np.full((h, w), np.inf)
-    for y in range(h):
-        for x in range(w):
-            if src[y, x]:
-                d[y, x] = 0.0
-    dy = np.array([-1, -1, -1, 0, 0, 1, 1, 1])
-    dx = np.array([-1, 0, 1, -1, 1, -1, 0, 1])
-    ln = np.array([1.414, 1.0, 1.414, 1.0, 1.0, 1.414, 1.0, 1.414])
-    for sweep in range(4):
-        fwd = sweep % 2 == 0
-        for yy in range(h):
-            y = yy if fwd else h - 1 - yy
-            for xx in range(w):
-                x = xx if fwd else w - 1 - xx
-                c = cost[y, x]
-                if not np.isfinite(c):
-                    continue
-                best = d[y, x]
-                for k in range(8):
-                    ny = y + dy[k]
-                    if ny < 0 or ny >= h:
-                        continue
-                    nx = (x + dx[k]) % w
-                    v = d[ny, nx]
-                    if v > limit:
-                        continue
-                    nc = cost[ny, nx]
-                    if not np.isfinite(nc):
-                        continue
-                    t = v + ln[k] * 0.5 * (c + nc)
-                    if t < best:
-                        best = t
-                d[y, x] = best
-    return d <= limit
 
 
 @njit(cache=True, parallel=True)

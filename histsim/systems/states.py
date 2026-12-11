@@ -63,7 +63,7 @@ from ..core.calendar import real_label
 from ..core.rng import draws_at, hits
 from ..core.simulation import System
 from .geo import strait as geo_strait
-from .geo import (DIRECTIONS4, ShelfSource, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
+from .geo import (DIRECTIONS4, ShelfSource, band, cell_area_km2, cell_graph, cell_scale, cells_for, rounds_for,
                   great_circle_km, land_now)
 from .government import title_of
 from .claims import ClaimMemory
@@ -219,6 +219,13 @@ class States(System):
         if cfg.river_travel > 0:
             boats = (cell_river_flow(world) > cfg.river_travel_flow) & ~world.ocean
             self.cost = np.where(boats, np.minimum(self.cost, cfg.river_travel), self.cost)
+        else:
+            boats = np.zeros(world.ocean.shape, bool)
+        # Land on or beside a great river: a realm whose people nearly all live there is held
+        # together by it (see _update_cohesion).
+        from scipy.ndimage import maximum_filter
+        self.river_side = maximum_filter(band(boats, self.scale).astype(np.float32), size=3,
+                                         mode=("nearest", "wrap")) * ~world.ocean
         ever_land = land_now(world, cfg.glacial_sea_level_m) | (~world.ocean & ~world.lake)
         self.graph, self.edges = cell_graph(world, self.cost, ever_land)
         self.circumscribed = self._circumscription(state)
@@ -553,13 +560,29 @@ class States(System):
             loss = loss * g_loss
             floor = floor + g_floor
         floor = np.where(self.chief[:n], 0.0, np.clip(floor, 0, cfg.floor_max))
+        # A river spine: where nearly all a realm's people live along one great river, boats
+        # carry its officials, soldiers and tax grain to every district in days, and a rebel
+        # province has no hinterland to hold out in (Egypt's Nile through the desert). Its
+        # quiet heartland settles higher (above floor_max too). Chiefdoms have none.
+        spine = np.zeros(n)
+        if cfg.floor_river > 0:
+            on_river = np.bincount(own.ravel(), weights=(pop * self.river_side).ravel(), minlength=n)[:n]
+            share = on_river / np.maximum(self.people, 1e-9)
+            spine = np.clip((share - cfg.river_spine_from) / (1 - cfg.river_spine_from), 0, 1)
+            floor = floor + np.where(self.chief[:n], 0.0, cfg.floor_river * spine)
         # Ranked lineages hold chiefs in place: among a ranked people the chiefly line endures
         # (Polynesian and Javanese chiefdoms lasted centuries), chiefdoms included.
         if cfg.floor_rank > 0 and "ranking" in state.cells:
             ranked = np.bincount(own.ravel(), weights=(pop * state.cells["ranking"]).ravel(), minlength=n)[:n]
             floor = np.maximum(floor, cfg.floor_rank * ranked / np.maximum(self.people, 1e-9))
         floor = floor / overextension          # beyond what its institutions hold, the floor sinks
-        da = dt * (cfg.cohesion_gain * f * a * (1 - a) - loss * overextension * (1 - f) * (a - floor))
+        # Below its floor a state's institutions pull it back up (new officials, a restored
+        # order), at `floor_recovery` a year of the gap if faster than its drift - for a realm on
+        # a river spine `floor_recovery_river`, where the river carries the new order everywhere.
+        rate = loss * overextension
+        recover = np.maximum(rate, cfg.floor_recovery + (cfg.floor_recovery_river - cfg.floor_recovery) * spine)
+        rate = np.where(a < floor, np.where(self.chief[:n], rate, recover), rate)
+        da = dt * (cfg.cohesion_gain * f * a * (1 - a) - rate * (1 - f) * (a - floor))
         # Secular cycles (Turchin): long crowding on the land - people at what it feeds, land
         # short, rents high, elites multiplying - wears a state's cohesion down, and famine
         # breaks it at a stroke (the Yellow Turbans, the Red Turbans, Li Zicheng).
@@ -571,7 +594,11 @@ class States(System):
         famine = state.tables.get("famine")
         if famine is not None and cfg.famine_cohesion > 0:
             starved = np.bincount(own.ravel(), weights=famine.ravel(), minlength=n)[:n]
-            da -= cfg.famine_cohesion * starved / np.maximum(self.people, 1e-9) * a
+            # Granaries: rulers with scribes and officials store grain against bad harvests
+            # (Egypt's state granaries, China's ever-normal granaries, Mesopotamia's temple
+            # stores); people fed from them do not turn on their rulers.
+            relief = np.clip(cfg.granary_writing * k["writing"] + cfg.granary_bureaucracy * k["bureaucracy"], 0, 1)
+            da -= cfg.famine_cohesion * (1 - relief) * starved / np.maximum(self.people, 1e-9) * a
         if religion is not None and len(religion.state_other) >= n and cfg.faith_unrest > 0:
             da -= dt * cfg.faith_unrest * religion.state_other[:n] * a
         self.cohesion[:n] = np.clip(a + da, 0.02, 1.0)
@@ -1821,9 +1848,11 @@ class States(System):
             # Where the fronts hardly moved, the battles set the terms: a beaten army leaves its
             # land open, and the beaten king treats (Narmer, Mentuhotep and Ahmose won Egypt
             # in the field; so did the Sumerian kings their rivals' cities).
+            # So too where the front moved a little the same way (a narrow valley's front is a
+            # district or two wide: its share of the loser's land never makes a clear win).
             score = war.get("_score", 0.0)
-            if net == 0 and abs(score) >= cfg.battle_terms:
-                net = 1 if score > 0 else -1
+            if abs(score) >= cfg.battle_terms and net * score >= 0:
+                net = net if net != 0 else (1 if score > 0 else -1)
                 war["net"] = net
                 war["battle_won"] = True        # won in the field: terms as for a clear win
                 war["decisive"] = abs(score) >= cfg.battle_crush

@@ -98,6 +98,8 @@ class SimConfig:
     crop_exchange_km: float = 500.0     # farmers take up crops kept by farmers this near (contact, trade),
     crop_exchange_rate: float = 0.0005  #   at this yearly chance (x how well it grows there),
     crop_exchange_every: int = 100      #   checked this often (years)
+    forager_contact_share: float = 0.0  # foragers within crop_exchange_km of travel take them up at this share of that
+                                        #   rate x how much better they'd eat (systems/contact.py; deserts tech_desert_travel)
     island_max_share: float = 0.002     # land masses up to this share of the globe (~1M km2) count as islands
     farming_advantage: float = 5.0      # foragers take up farming readily once it would feed this many
     frontier_floor: float = 0.12        #   times more people than foraging (less: this share of the pace)
@@ -332,6 +334,8 @@ class SimConfig:
     crowding_cohesion: float = 0.002    # extra cohesion loss a year for a state whose people all live at what the land feeds
     crowding_from: float = 0.9          #   counted from people at this share of what their land feeds (to 1 at all of it)
     famine_cohesion: float = 3.0        # cohesion lost (as a share of it) per share of a state's people dying of famine
+    granary_writing: float = 0.25       # ... less this share where its rulers write (stores counted),
+    granary_bureaucracy: float = 0.25   # ... and this where they have officials (state granaries)
     hold_base: float = 800_000.0        # people a state holds before its size wears it down (x2 cohesion loss there),
     hold_chief: float = 100_000.0       # ... a chiefdom at most this many (a chief's span of control)
     hold_writing: float = 2.5           #   x these for each step of the ladder of rule its rulers know
@@ -517,6 +521,10 @@ class SimConfig:
     floor_centralised: float = 0.05     #   + up to this for a centralised people,
     floor_admin: float = 0.05           #   + up to this for an able administrator,
     floor_max: float = 0.4              #   at most this (chiefdoms: none)
+    floor_river: float = 0.12           # + this (beyond floor_max) for a realm whose people all live on or beside a
+    river_spine_from: float = 0.6       #   great boat river, counted from this share of them (the Nile: 1.0)
+    floor_recovery: float = 0.0         # below its floor a state recovers this share of the gap a year (if above its drift),
+    floor_recovery_river: float = 0.02  # ... a realm on a full river spine this share
     floor_rank: float = 0.0             # any state's floor is at least this x its people's ranking (chiefdoms too)
     law_cohesion: float = 0.25          # written law slows cohesion loss by this share,
     monument_cohesion: float = 0.15     # ... monuments by this share
