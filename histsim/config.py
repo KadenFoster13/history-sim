@@ -565,8 +565,15 @@ class SimConfig:
     tech_pressure_from: float = 0.8     # farming methods are found by farmers above this share of what their land feeds,
     tech_pressure_rate: float = 0.0005  #   each such community (800-px cell) this yearly chance / rarity
     tech_town_boost: float = 3.0        # people near towns find things this much more readily (+)
-    tech_independent_km: float = 1500.0 # a find this far from anyone who knows it is a new invention
+    tech_local_lag_groups: tuple = ("metals",)  # these mature (tech.LAG) in each place, the clock shared within tech_contact_km
+    tech_independent_km: float = 1500.0 # a find this far from anyone who knows it is a new invention,
+                                        #   or nearer if no chain of places able to use it links them (gaps under tech_contact_km)
+    tech_block_years: int = 50          # ... which links are worked out every this many years
+    tech_cutoff_groups: tuple = ("rule",)  # ... for these kinds of technology only (others: tech_independent_km alone)
     tech_spread_km_year: float = 2.0    # how fast knowledge spreads overland
+    tech_far_weight: float = 0.25       # ... from anyone within tech_contact_km over land (across deserts and passes),
+                                        #   at this share of a neighbour's pull
+    tech_desert_travel: float = 1.5     # ... that range counted in travel (a plain 1); deserts cost this (on known routes)
     tech_corridor: float = 2.0          # ... this much faster (+) along coasts and big rivers
     tech_state_spread: float = 1.0      # ... and inside a state
     tech_sea_km: float = 300.0          # coasts this near across the sea pass knowledge on (by boat)

@@ -41,18 +41,96 @@ class Technology(System):
     def __init__(self):
         self.every = None
 
+    def _learners(self, state, t, i, knows, needs, idx, reach):
+        """Cells that will learn technology `t` from those who know it rather than find it
+        anew: within tech_independent_km of a knower, and linked to one by a chain of peopled
+        places able to use it with gaps no wider than tech_contact_km over land. A people cut
+        off by a wide stretch nobody can use (Egypt beyond a townless Levant) may find it
+        itself, as isolated peoples did: writing and the arts of rule (tech_cutoff_groups),
+        whose idea alone was enough (Egypt's writing beside Sumer's). Worked out every
+        tech_block_years."""
+        from scipy.ndimage import binary_dilation, label
+        cfg = state.config
+        shape = state.shape
+        near = maximum_filter(knows.reshape(shape).astype(np.uint8), size=2 * reach + 1,
+                              mode=("nearest", "wrap")).ravel() > 0
+        if t.group not in cfg.tech_cutoff_groups:
+            return near                  # metals, farming, building: they spread, as before
+        cache = self.__dict__.setdefault("_blocked", {})
+        hit = cache.get(t.key)
+        if hit is not None and state.year - hit[0] < cfg.tech_block_years:
+            return hit[1]
+        b = np.uint64(1 << i)
+        able = np.ones(len(idx), bool)
+        for n, bits in self.need_bits.items():
+            if bits & b:
+                able &= np.asarray(needs[n], bool)
+        grid = knows.copy()
+        grid[idx[able]] = True
+        half = max(1, int(round(cfg.tech_contact_km / 2 / self.kpp)))
+        zone = binary_dilation(grid.reshape(shape), structure=np.ones((3, 3), bool), iterations=half,
+                               mask=self.land | grid.reshape(shape))
+        labels, _ = label(zone, structure=np.ones((3, 3), int))
+        flat = labels.ravel()
+        linked = np.unique(flat[knows & (flat > 0)])
+        blocked = near & np.isin(flat, linked)
+        cache[t.key] = (state.year, blocked)
+        return blocked
+
+    def _far_known(self, state, tech, known, usable, idx):
+        """For the peopled cells `idx`: the technologies someone within tech_contact_km over
+        land knows, among those each could use and does not know yet."""
+        want = usable & ~known
+        need = np.bitwise_or.reduce(want) if len(want) else np.uint64(0)
+        out = np.zeros(len(idx), np.uint64)
+        if not need:
+            return out
+        cfg = state.config
+        shape = state.shape
+        cache = self.__dict__.setdefault("_reach", {})
+        limit = cfg.tech_contact_km / self.kpp            # in plain-cell steps
+        for i in range(len(TECHS)):
+            b = np.uint64(1 << i)
+            if not (need & b):
+                continue
+            hit = cache.get(i)
+            if hit is None or state.year - hit[0] >= cfg.tech_block_years:
+                knows = ((tech & b) != 0).reshape(shape)
+                if not knows.any():
+                    continue
+                reach = _cost_reach(knows, self.travel, limit).ravel()
+                cache[i] = hit = (state.year, reach)
+            out |= np.where(hit[1][idx] & ((want & b) != 0), b, np.uint64(0))
+        return out
+
     # ----------------------------------------------------------------- setup
     def setup(self, state):
         cfg, world = state.config, state.world
         self.every = cfg.tech_every
         self.scale = cell_scale(world, cfg)
         self.rng = state.rng.get("technology")
-        self.ready = {}              # tech -> first year anyone could find it (its methods start maturing)
+        # Crafts learned only by practice (tech_local_lag_groups: smelting) mature in each place
+        # apart: per such technology, the year each place first could find it (inf: not yet,
+        # or its people died out). Others (ideas: counting, writing, rule) mature once for
+        # the world, from the first year anyone could find them.
+        self.ready = {}
+        self.since = {i: np.full(world.ocean.size, np.inf, np.float32) for i, t in enumerate(TECHS)
+                      if t.lag > 0 and t.group in cfg.tech_local_lag_groups}
         self.kpp = world.grid.km_per_px
         h, w = world.ocean.shape
         self.n = h * w
         self.xyz = np.stack(world.grid.xyz, axis=-1).reshape(-1, 3)
         land = ~world.ocean & ~world.lake
+        self.land = land
+        # What crossing a cell costs those who carry knowledge (traders, herders, miners): the
+        # travel cost by biome and slope, as for armies, but deserts crossed on known routes
+        # (donkeys, later camels) at tech_desert_travel; great rivers carry them by boat.
+        from .population import TRAVEL, _by_biome
+        table = dict(TRAVEL, Desert=cfg.tech_desert_travel, **{"Salt flat": cfg.tech_desert_travel})
+        cost = _by_biome(world.biome, table, 1.5) * (1 + world.slope_m_per_km.astype(np.float32) / 40)
+        boats = cell_river_flow(world) > cfg.river_travel_flow
+        cost = np.where(boats, np.minimum(cost, cfg.river_travel), cost)
+        self.travel = np.where(land, cost, np.inf).astype(np.float64)
         # Neighbour cell of every cell in each direction (clamped at the poles, wrapping).
         index = np.arange(self.n).reshape(h, w)
         self.neighbours = np.stack([shift(index, dy, dx).ravel() for dy, dx in DIRECTIONS4])
@@ -223,6 +301,10 @@ class Technology(System):
             ease = ease * (1 + cfg.trait_open_tech * (naming.trait_of("open", state.cells["culture"].ravel()[idx]) - 0.5) * 2)
         rounds = rounds_for(self.scale)
         rate = cfg.tech_spread_km_year * dt / rounds / self.kpp
+        # Contact over land: what anyone within tech_contact_km knows, across country where
+        # nobody uses it (traders, miners and herders crossed the Sinai, the Syrian steppe,
+        # mountain passes); never across the sea, which has its own links above.
+        far = self._far_known(state, tech, known, usable, idx) if cfg.tech_far_weight > 0 else None
         trade = state.tables.get("trade")
         offer = trade.offer if trade is not None else None
         for _ in range(rounds):
@@ -238,6 +320,8 @@ class Technology(System):
                 np.bitwise_or.at(sea, self.far_a[ships], sb[ships])
             nb = self.neighbours[:, idx]
             near = tech[nb[0]] | tech[nb[1]] | tech[nb[2]] | tech[nb[3]] | sea[idx]
+            if far is not None:
+                near |= far
             if offer is not None:
                 near |= offer[idx]                 # what trading partners know
             cand = near & ~known & usable
@@ -253,6 +337,8 @@ class Technology(System):
                 if not len(sel):
                     continue
                 count = ((around[:, sel] & b) != 0).sum(axis=0) + ((sea[cells[sel]] & b) != 0)
+                if far is not None:
+                    count = count + cfg.tech_far_weight * ((far[j[sel]] & b) != 0)
                 chance = 1 - np.exp(-rate * count / 2 * ease[j[sel]])
                 if offer is not None:              # by trade: a chance per step, by how busy
                     traded = (offer[cells[sel]] & b) != 0
@@ -276,24 +362,41 @@ class Technology(System):
         pressed = crowded * float(self.scale) ** 2
         usable = self._allowed(needs, known, self.find_bits)
         reach = max(1, int(round(cfg.tech_independent_km / self.kpp)))
+        dead = pop <= 0
+        from scipy.ndimage import minimum_filter
+        share = 2 * max(1, int(round(cfg.tech_contact_km / self.kpp))) + 1
         for i, t in enumerate(TECHS):
             b = np.uint64(1 << i)
+            since = self.since.get(i)
+            if since is not None:
+                since[dead] = np.inf
+                able = idx[(usable & b) != 0]
+                if len(able):
+                    # Methods mature among those in touch: a place that can take them up
+                    # starts from the clock of any such place within tech_contact_km.
+                    near = minimum_filter(since.reshape(state.shape), size=share,
+                                          mode=("nearest", "wrap")).ravel()
+                    since[able] = np.minimum(np.minimum(since[able], near[able]), state.year)
             where = np.flatnonzero(usable & ~known & b)
             if not len(where):
                 continue
-            # Its methods must mature first: nobody finds it until `lag` years after anyone
-            # first could (smiths worked copper for millennia before anyone smelted iron).
-            ready = self.ready.setdefault(t.key, state.year)
-            if state.year - ready < t.lag:
+            # Its methods must mature first, in each place: nobody finds it until `lag` years
+            # after they first could there (smiths worked copper for millennia before anyone
+            # smelted iron; the Americas' smiths, with no one to learn from, never got there).
+            if since is not None:
+                where = where[state.year - since[idx[where]] >= t.lag]
+                if not len(where):
+                    continue
+            elif state.year - self.ready.setdefault(t.key, state.year) < t.lag:
                 continue
             # Only places far from anyone who knows it can find it anew: nearer ones will
             # learn it by spread, so they don't take the chances of distant, isolated peoples
             # (Mesoamerica's own writing and fields, while the Old World's spread).
             knows = (tech & b) != 0
+            blocked = None
             if knows.any():
-                near = maximum_filter(knows.reshape(state.shape).astype(np.uint8), size=2 * reach + 1,
-                                      mode=("nearest", "wrap")).ravel()
-                where = where[near[idx[where]] == 0]
+                blocked = self._learners(state, t, i, knows, needs, idx, reach)
+                where = where[~blocked[idx[where]]]
                 if not len(where):
                     continue
             if t.group == "farming" and t.key != "pottery":     # pottery: foragers made it too
@@ -309,7 +412,8 @@ class Technology(System):
             pick = int(where[rng.choice(len(where), p=weight / weight.sum())])
             cell = int(idx[pick])
             knowers = np.flatnonzero(tech & b)
-            if len(knowers) and great_circle_km(self.xyz[knowers], self.xyz[cell]).min() < cfg.tech_independent_km:
+            if (len(knowers) and blocked is not None and blocked[cell]
+                    and great_circle_km(self.xyz[knowers], self.xyz[cell]).min() < cfg.tech_independent_km):
                 continue                     # near others who know it: it would just spread
             known[pick] |= b
             tech[cell] |= b
@@ -367,6 +471,48 @@ class Technology(System):
         stats["technologies_most"] = int(count.max()) if len(count) else 0
         stats["technologies_mean"] = float((count * people).sum()) / total
         state.stats.update(stats)
+
+
+@njit(cache=True)
+def _cost_reach(src, cost, limit):
+    """Cells within `limit` travel (in plain-cell steps; a step costs the mean of its two
+    cells' costs, x1.41 on diagonals) of any source cell, by alternating raster sweeps
+    (longitude wraps; impassable cells cost inf)."""
+    h, w = src.shape
+    d = np.full((h, w), np.inf)
+    for y in range(h):
+        for x in range(w):
+            if src[y, x]:
+                d[y, x] = 0.0
+    dy = np.array([-1, -1, -1, 0, 0, 1, 1, 1])
+    dx = np.array([-1, 0, 1, -1, 1, -1, 0, 1])
+    ln = np.array([1.414, 1.0, 1.414, 1.0, 1.0, 1.414, 1.0, 1.414])
+    for sweep in range(4):
+        fwd = sweep % 2 == 0
+        for yy in range(h):
+            y = yy if fwd else h - 1 - yy
+            for xx in range(w):
+                x = xx if fwd else w - 1 - xx
+                c = cost[y, x]
+                if not np.isfinite(c):
+                    continue
+                best = d[y, x]
+                for k in range(8):
+                    ny = y + dy[k]
+                    if ny < 0 or ny >= h:
+                        continue
+                    nx = (x + dx[k]) % w
+                    v = d[ny, nx]
+                    if v > limit:
+                        continue
+                    nc = cost[ny, nx]
+                    if not np.isfinite(nc):
+                        continue
+                    t = v + ln[k] * 0.5 * (c + nc)
+                    if t < best:
+                        best = t
+                d[y, x] = best
+    return d <= limit
 
 
 @njit(cache=True, parallel=True)
