@@ -27,7 +27,14 @@ War         rulers decide (see agents/) to attack a neighbour when clearly stron
             hills, rivers, towns and capitals. Conquest costs lives. Wars end in peace (and a
             truce of some decades), when one side loses its capital (a small state is
             annexed, a large one moves its court), or when the fighting has no front left.
-            Allies join defensive wars.
+            Allies join defensive wars. Terms follow what the war was for and what the
+            winner can hold: border districts, mines and claimed land (anywhere within its
+            reach, or by sea), vassalage or annexation, an indemnity paid over decades,
+            tribute without vassalage, a forced alliance, port tolls.
+Treasury    each state puts by part of its revenue (taxable people, more with coinage,
+            officials, trade and mines), spends it in war, pays and receives indemnities and
+            tribute; a full one hires soldiers and makes armies good, an empty one wearies
+            its wars, and a payer who cannot pay loses cohesion.
 Cohesion    (Turchin's "asabiya") grows in states facing other peoples on long frontiers
             and fades in comfortable cores. Young frontier states rise; old empires, mostly
             interior, lose cohesion, and with it the strength to hold distant provinces.
@@ -49,6 +56,7 @@ Arms        a state fights with what its capital's people know: copper, bronze o
             breaches its enemies'.
 """
 import colorsys
+from dataclasses import replace as dc_replace
 
 import numpy as np
 from numba import njit, prange
@@ -239,6 +247,10 @@ class States(System):
         self.lands = natural_lands(world, cfg)
         self.elev = np.maximum(world.elevation_m, 0).astype(np.float32)
         self.water = world.ocean | world.lake
+        coast = np.zeros_like(world.ocean)
+        for dy, dx in DIRECTIONS4:
+            coast |= shift(world.ocean, dy, dx)
+        self.coast = coast & ~world.ocean           # land on the sea: provinces can be taken by sea
 
         state.add_layer("state", np.uint16, record="changes")
         state.add_layer("ranking", np.float32, record="snapshot")
@@ -253,7 +265,18 @@ class States(System):
         self.wars = {}               # war id -> record (active wars)
         self.pair_war = {}           # (a, b) with a < b -> war id
         self.truces = {}             # (a, b) -> year the truce ends
+        self.truce_info = {}         # (a, b) -> {year sworn, each side's strength then}
+        self.reputation = np.zeros(1)   # by state: its standing (0 neutral; truce-breakers and defaulters below)
         self.alliances = {}          # (a, b) -> year the alliance ends
+        self.treasury = np.zeros(1)       # by state: money put by (in revenue units: taxable people)
+        self.revenue = np.zeros(1)        # by state: yearly revenue
+        self._funded = np.zeros(1, bool)  # by state: given its first treasury
+        self.trade_ratio = np.ones(1)     # by state: its share of the world's trade / its share of people
+        self.payments = []                # {payer, payee, per_year, until (None: tribute), kind, rec}
+        self.owed = {}                    # (payee, payer) -> year its grievance at a stopped payment ends
+        self.bound = {}                   # beaten state -> (victor whose wars it must fight, until)
+        state.tables["treaties"] = []     # money terms: {year, war, kind, payer, payee, share, years, ended, how}
+        state.saved_tables.add("treaties")
         self._rec_version = 0          # bumped when a state changes kind or capital
         self.cohesion = np.zeros(1)
         self.aggression = np.zeros(1)
@@ -361,6 +384,10 @@ class States(System):
             m_share = np.bincount(flat, weights=mines.ravel(), minlength=n)[:n] / float(mines.sum())
             p_share = self.people / max(float(self.people.sum()), 1e-9)
             self.power = self.power * (1 + cfg.mine_power * np.clip(m_share / np.maximum(p_share, 1e-9) - 1, -0.5, 1.0))
+        if len(self.overlord) >= n and len(vs) and cfg.vassal_cost > 0:
+            self.power[vs] = self.power[vs] * (1 - cfg.vassal_cost * cfg.tribute_share)   # tribute leaves the vassal
+        if cfg.treasury:
+            self._money(state, n, flat, pop, mode, knows, way)
         self.reach = cfg.reach_km * (1 + cfg.reach_growth * np.log10(1 + self.people / 1e5))
         # The technology of rule carries a state's grip further.
         self.reach *= (1 + cfg.writing_reach * knows["writing"] + cfg.roads_reach * knows["roads"]
@@ -450,6 +477,9 @@ class States(System):
         self._notable_share = cfg.notable_share
         self._summary(state)
         self._update_cohesion(state)
+        self.reputation *= 0.5 ** (self.every / cfg.reputation_halflife)
+        if cfg.treasury:
+            self._treasury(state)
         self._nomads(state)
         self._ranking(state)
         self._form(state)
@@ -991,6 +1021,10 @@ class States(System):
             self.depleted = np.concatenate([self.depleted, np.zeros(extra)])
             self.tactics = np.concatenate([self.tactics, np.zeros(extra, np.int64)])
             self.adapted = np.concatenate([self.adapted, np.zeros(extra, np.int64)])
+            self.treasury = np.concatenate([self.treasury, np.zeros(extra)])
+            self.reputation = np.concatenate([self.reputation, np.zeros(extra)])
+            self.revenue = np.concatenate([self.revenue, np.zeros(extra)])
+            self._funded = np.concatenate([self._funded, np.zeros(extra, bool)])
         if len(self.overlord) < n:
             extra = n - len(self.overlord) + 64
             self.overlord = np.concatenate([self.overlord, np.zeros(extra, np.int64)])
@@ -1204,9 +1238,17 @@ class States(System):
                 if self._notable(winner, loser):
                     state.event("war", f"The {records[winner]['title']} annexes the {records[loser]['title']}.",
                                 war=war["id"])
+            elif cfg.treasury and cfg.peace_money and max(winner, loser) < len(self.people) and (
+                    records[winner].get("nomadic") or self.people[loser] > self.people[winner]
+                    or self._far_capital(winner, loser, records)):
+                # A winner who cannot rule the beaten (riders over farmers, a small realm over
+                # a great one) takes tribute instead (the Xiongnu and the Han, the Liao and the Song).
+                self._tribute(state, war, int(loser), int(winner))
             else:
                 self._make_vassal(state, int(loser), int(winner), "defeated")
             return
+        aim = war.get("aim", "conquest") if winner == war["attackers"][0] else "defence"
+        taken = 0.0
         if share >= cfg.peace_cede or war.get("battle_won"):
             # Border districts: the loser's land within a few days' march of the winner's.
             r = max(1, int(round(cfg.cede_km / (state.world.grid.km_per_px))))
@@ -1237,6 +1279,8 @@ class States(System):
                 take |= far & (own == loser) & self.memory.realm_cells(self._claimed[winner]).reshape(own.shape)
             if unity is not None:                    # ... and the rest of the land it claims whole
                 take |= far & (own == loser) & (self.lands == unity[1])
+            if cfg.treasury and cfg.peace_money and aim in ("mines", "claim"):   # ... and, for mines or a claim, overseas
+                take |= self._provinces(state, int(winner), int(loser), aim, own, mines)
             take.flat[records[loser]["capital"]] = False
             # A small loser cedes the districts nearest the winner, never half its land.
             most = int(np.ceil(0.5 * lost)) - 1
@@ -1246,6 +1290,11 @@ class States(System):
                 take = np.zeros_like(take)
                 take.flat[keep] = True
             if take.any():
+                taken = float(state.cells["population"][take].sum()) / max(float(self.people[loser]), 1.0) \
+                    if loser < len(self.people) else 0.0
+                war.setdefault("terms", []).append("land")
+                if cfg.reputation_conquest > 0 and aim in ("conquest", "border", "rivalry"):
+                    self.reputation[winner] -= cfg.reputation_conquest * taken     # an unprovoked conquest
                 own[take] = winner
                 self._gain(np.full(int(take.sum()), winner))
                 self._patch_distances(state, take)
@@ -1258,6 +1307,211 @@ class States(System):
                     where = (" " + ", ".join(towns[:-1]) + (" and " if len(towns) > 1 else "") + towns[-1]) if towns else " border districts"
                     state.event("war", f"By the peace of {real_label(state.year)}, the {records[loser]['title']} cedes"
                                        f"{where} to the {records[winner]['title']}.", war=war["id"])
+        if cfg.treasury and cfg.peace_money:
+            self._money_terms(state, war, int(winner), int(loser), share, taken, aim)
+
+    # ------------------------------------------------------------- treasury
+    def _money(self, state, n, flat, pop, mode, knows, way):
+        """Each state's revenue (taxable people, more with coinage and officials, tolls and
+        mines) and what its treasury and its payments do to its strength."""
+        cfg = state.config
+        self._grow_arrays(n)
+        taxable = np.bincount(flat, weights=(pop * way[mode]).ravel(), minlength=n)[:n]
+        rev = taxable * (1 + cfg.treasury_coinage * knows["coinage"]) * (1 + cfg.treasury_bureaucracy * knows["bureaucracy"])
+        p_share = self.people / max(float(self.people.sum()), 1e-9)
+        tr = np.ones(n)
+        trade = state.cells.get("trade")
+        if trade is not None and float(trade.sum()) > 0:
+            tr = np.bincount(flat, weights=trade.ravel(), minlength=n)[:n] / float(trade.sum()) / np.maximum(p_share, 1e-9)
+        self.trade_ratio = tr
+        self._toll_f = 1 + 0.5 * np.clip(tr - 1, -0.5, 2.0)        # tolls and markets
+        rev = rev * self._toll_f
+        mines = state.cells.get("mines")
+        if mines is not None and float(mines.sum()) > 0:
+            ms = np.bincount(flat, weights=mines.ravel(), minlength=n)[:n] / float(mines.sum())
+            rev = rev * (1 + 0.5 * np.clip(ms / np.maximum(p_share, 1e-9) - 1, -0.5, 2.0))
+        rev[0] = 0.0
+        self.revenue[:n] = rev
+        r = np.maximum(rev, 1e-9)
+        full = np.clip(self.treasury[:n] / (cfg.treasury_cap_years * r), 0, 1)
+        chief = self._lookups(n)[1][:n]
+        # Soldiers for hire: a state with a full treasury is as strong as before, an empty one less.
+        boost = np.where(chief, 1.0, (1 + cfg.treasury_soldiers * full) / (1 + cfg.treasury_soldiers))
+        pin, pout = self._flows(n)
+        boost *= 1 - cfg.pay_power * np.clip(pout / r, 0, 0.9)
+        boost *= 1 + np.minimum(cfg.receive_power * pin / r, 0.5)
+        self.power = self.power * boost
+
+    def _far_capital(self, winner, loser, records):
+        """The loser's court lies beyond the winner's reach: it cannot be governed from afar."""
+        if winner >= len(self.reach):
+            return False
+        a, b = records[winner]["capital"], records[loser]["capital"]
+        return float(great_circle_km(self.xyz[a:a + 1], self.xyz[b:b + 1])[0]) > self.reach[winner]
+
+    def _flows(self, n):
+        """Money paid and received a year, by state."""
+        pin, pout = np.zeros(n), np.zeros(n)
+        for p in self.payments:
+            if p["payer"] < n:
+                pout[p["payer"]] += p["per_year"]
+            if p["payee"] < n:
+                pin[p["payee"]] += p["per_year"]
+        return pin, pout
+
+    def _treasury(self, state):
+        """Put by in peace, spend in war, pay and receive; a payer that cannot pay squeezes its
+        subjects and loses cohesion. Payments end when paid, when either side falls, or when
+        the payer has grown strong enough to refuse (and its payee then has a grievance)."""
+        cfg = state.config
+        dt, year = self.every, state.year
+        records = state.tables["states"]
+        n = len(self.people)
+        self._grow_arrays(n)
+        rev = self.revenue[:n]
+        for s in self.alive_ids():
+            if s < n and not self._funded[s] and rev[s] > 0:
+                self.treasury[s] = rev[s]          # a new state starts with a year's revenue
+                self._funded[s] = True
+        for p in list(self.payments):
+            a, b = p["payer"], p["payee"]
+            if records[a]["ended"] is not None or records[b]["ended"] is not None or self.overlord[a] == b:
+                self._end_payment(state, p, None)
+            elif p["until"] is not None and year >= p["until"]:
+                self._end_payment(state, p, "paid")
+            elif a < n and b < n and self.power[a] >= (cfg.tributary_refuse if p["kind"] == "tribute"
+                                                       else cfg.indemnity_refuse) * self.power[b]:
+                self.owed[(b, a)] = year + cfg.default_years
+                self.truces.pop((min(a, b), max(a, b)), None)    # refusing ends the peace that went with it
+                self.reputation[a] -= cfg.reputation_refuse
+                self._end_payment(state, p, "refused")
+        for k in [k for k, (w, until) in self.bound.items()
+                  if until <= year or records[k]["ended"] is not None or records[w]["ended"] is not None]:
+            del self.bound[k]
+        for k in [k for k, until in self.owed.items() if until <= year]:
+            del self.owed[k]
+        pin, pout = self._flows(n)
+        at_war = np.zeros(n, bool)
+        for war in self.wars.values():
+            for s in war["attackers"] + war["defenders"]:
+                if s < n:
+                    at_war[s] = True
+        flow = np.where(at_war, -cfg.treasury_war_cost, cfg.treasury_save) * rev + pin - pout
+        t = self.treasury[:n] + dt * flow
+        unpaid = np.minimum(np.clip(-t, 0, None), dt * pout)      # what it owes and cannot pay
+        self.treasury[:n] = np.clip(t, 0, cfg.treasury_cap_years * rev)
+        short = unpaid / np.maximum(dt * rev, 1e-9)
+        hit = (short > 0) & ~self._lookups(n)[1][:n]
+        if hit.any():
+            c = self.cohesion[:n]
+            c[hit] = np.maximum(0.02, c[hit] - dt * cfg.treasury_broke_cohesion * np.minimum(short[hit], 1.0))
+
+    def _pay(self, state, war, payer, payee, per_year, years, kind):
+        if per_year <= 0 or payer == payee:
+            return
+        records = state.tables["states"]
+        rev = max(float(self.revenue[payer]), 1e-9)
+        rec = {"year": state.year, "war": war["id"] if war else None, "kind": kind, "payer": int(payer),
+               "payee": int(payee), "share": round(per_year / rev, 4), "years": years, "ended": None, "how": None}
+        state.tables["treaties"].append(rec)
+        self.payments.append({"payer": int(payer), "payee": int(payee), "per_year": float(per_year),
+                              "until": None if years is None else state.year + years, "kind": kind, "rec": rec})
+        if war is not None:
+            war.setdefault("terms", []).append(kind)
+        if self._notable(payee, payer):
+            p, q = records[payer]["title"], records[payee]["title"]
+            if kind == "indemnity":
+                text = f"The {p} must pay the {q} an indemnity over {years:.0f} years."
+            elif kind == "tribute":
+                text = f"The {p} pays tribute to the {q}."
+            else:
+                text = f"The {p} yields a share of its ports' tolls to the {q}."
+            state.event("war", text, **({"war": war["id"]} if war else {}))
+
+    def _tribute(self, state, war, payer, payee):
+        """Tribute without vassalage: the payer keeps its ruler, its wars and its land (the
+        Greek cities to the Persian kings, the Han to the Xiongnu, the Song to the Liao)."""
+        if any(p["payer"] == payer and p["payee"] == payee and p["kind"] == "tribute" for p in self.payments):
+            return
+        self._pay(state, war, payer, payee, state.config.tributary_share * float(self.revenue[payer]), None, "tribute")
+
+    def _end_payment(self, state, p, how):
+        if p in self.payments:
+            self.payments.remove(p)
+        p["rec"]["ended"], p["rec"]["how"] = state.year, how
+        if how == "refused" and self._notable(p["payee"], p["payer"]):
+            records = state.tables["states"]
+            what = {"tribute": "tribute", "indemnity": "its indemnity", "tolls": "the tolls it owes"}[p["kind"]]
+            state.event("war", f"The {records[p['payer']]['title']} stops paying {what} to the "
+                               f"{records[p['payee']]['title']}.")
+
+    def _provinces(self, state, winner, loser, aim, own, mines):
+        """A war for mines or a claim takes them wherever the winner can reach: within
+        `province_reach` x its reach of its capital, on the sea if it has a coast (Rome took
+        Sicily, Sardinia and Spain's silver mines from Carthage)."""
+        cfg = state.config
+        none = np.zeros(own.shape, bool)
+        if not (self.coast & (own == winner)).any() or winner >= len(self.reach):
+            return none
+        cells = np.flatnonzero(((own == loser) & self.coast).ravel())
+        if not len(cells):
+            return none
+        if aim == "mines":
+            if mines is None:
+                return none
+            want = mines.ravel()[cells] > 0
+        else:
+            want = np.zeros(len(cells), bool)
+            if self._claimed.get(winner):
+                want |= self.memory.realm_cells(self._claimed[winner])[cells]
+            u = self._unity_now.get((winner, loser))
+            if u is not None:
+                want |= self.lands.ravel()[cells] == u[1]
+        cells = cells[want]
+        if not len(cells):
+            return none
+        cap = state.tables["states"][winner]["capital"]
+        d = great_circle_km(self.xyz[cells], np.broadcast_to(self.xyz[cap], (len(cells), 3)))
+        none.flat[cells[d <= cfg.province_reach * self.reach[winner]]] = True
+        return none
+
+    def _money_terms(self, state, war, winner, loser, share, taken, aim):
+        """Money and service: an indemnity for a clear win (less for land ceded), tribute for
+        riders who cannot rule farmland, a forced alliance on a much weaker loser, and a share
+        of a trade-rich loser's tolls."""
+        cfg = state.config
+        records = state.tables["states"]
+        if (share < cfg.indemnity_min and not war.get("battle_won")) or max(winner, loser) >= len(self.revenue):
+            return
+        rev = float(self.revenue[loser])
+        if records[winner].get("nomadic") and not records[loser].get("nomadic"):
+            self._tribute(state, war, loser, winner)
+        else:
+            w = float(np.clip(share / cfg.peace_crush, 0.1, 1.0))
+            if war.get("battle_won"):
+                w = max(w, 0.3)
+            w *= max(0.0, 1 - taken / cfg.peace_crush)
+            if w > 0 and rev > 0:
+                self._pay(state, war, loser, winner, cfg.indemnity_years * rev * w / cfg.indemnity_term,
+                          cfg.indemnity_term, "indemnity")
+        if (cfg.forced_alliance and aim in ("conquest", "rivalry", "border", "defence") and loser not in self.bound
+                and max(winner, loser) < len(self.power)
+                and self.power[winner] >= cfg.forced_alliance_ratio * self.power[loser]
+                and self.overlord[loser] == 0 and self.overlord[winner] == 0):
+            until = state.year + int(self.rng.integers(*cfg.forced_alliance_years))
+            self.bound[loser] = (winner, until)
+            pair = (min(winner, loser), max(winner, loser))
+            self.alliances[pair] = max(self.alliances.get(pair, -1), until)
+            war.setdefault("terms", []).append("alliance")
+            if self._notable(winner, loser):
+                state.event("war", f"The {records[loser]['title']} must send its armies to the wars of the "
+                                   f"{records[winner]['title']}.", war=war["id"])
+        if cfg.trade_rights > 0 and aim != "claim" and loser < len(self.trade_ratio) and self.trade_ratio[loser] > 1.2:
+            own = state.cells["state"]
+            if (self.coast & (own == winner)).any() and (self.coast & (own == loser)).any():
+                f = float(self._toll_f[loser])
+                self._pay(state, war, loser, winner, cfg.trade_rights * rev * (f - 1) / f,
+                          cfg.trade_rights_years, "tolls")
 
     def _unity_update(self, holds, land_total, year, cfg):
         """A natural land held whole (`unity_share` of its people) by one realm for
@@ -1358,7 +1612,11 @@ class States(System):
         cfg = state.config
         dt = self.every
         n = len(self.people)
-        self.depleted[:n] *= np.exp(-dt / cfg.battle_recovery_years)
+        rate = 1.0
+        if cfg.treasury and len(self.treasury) >= n:   # money makes armies good; an empty treasury slowly
+            full = np.clip(self.treasury[:n] / np.maximum(cfg.treasury_cap_years * self.revenue[:n], 1e-9), 0, 1)
+            rate = (1 + cfg.treasury_refill * full) / (1 + cfg.treasury_refill)
+        self.depleted[:n] *= np.exp(-dt * rate / cfg.battle_recovery_years)
         if not self.wars or cfg.battle_years <= 0:
             return
         own = state.cells["state"]
@@ -1391,6 +1649,8 @@ class States(System):
             fd = self._force(d, float(dist.flat[c]), rulers)
             ground = Ground(open=float(np.clip(1 - self.hill_defence.flat[c] / max(cfg.hill_defence, 1e-9), 0, 1)),
                             defence=float(self.defence.flat[c]))
+            if war.get("broke_truce"):              # the wronged side stands the firmer
+                fd = dc_replace(fd, morale=min(1.0, fd.morale + cfg.truce_break_morale))
             res = battle(fa, fd, ground, self.battle_rules, self.rng)
             self._learn(state, a, d, res.attacker_won)
             war["battles"] += 1
@@ -1793,7 +2053,8 @@ class States(System):
             sit = Situation(id=sid, year=year, power=float(self.power[sid]), cohesion=float(self.cohesion[sid]),
                             aggression=temper, wars=wars_of.get(sid, 0),
                             diplomacy=float(rulers.factor("diplomacy", [sid], cfg.ruler_diplomacy)[0])
-                            if rulers is not None else 1.0)
+                            if rulers is not None else 1.0,
+                            rep=float(self.reputation[sid]) if sid < len(self.reputation) else 0.0)
             mine = holds.get(sid, {})
             for other, count, ratio, bar, their_mines in nbs:
                 pair = (min(sid, other), max(sid, other))
@@ -1818,7 +2079,7 @@ class States(System):
                     pull=float((1 - barrier) * np.clip(closed, 0, 1)),
                     id=other, border=count * self.scale, ratio=ratio, at_war=pair in self.pair_war,
                     truce=self.truces.get(pair, -1) > year,
-                    allied=self.alliances.get(pair, -1) > year or bool(
+                    allied=(self.alliances.get(pair, -1) > year and self.bound.get(other, (0, 0))[0] != sid) or bool(
                         other < len(self.overlord) and self.overlord[other] == sid),
                     their_wars=wars_of.get(other, 0), same_family=families.get(sid) == families.get(other),
                     threat=float(self.power[other] / max(self.power[sid], 1e-9)),
@@ -1826,17 +2087,57 @@ class States(System):
                                    / max(min(self.people[sid], self.people[other]), 1.0)),
                     faith=religion.relation(sid, other) if religion is not None else 0,
                     vassal=bool(other < len(self.overlord) and self.overlord[other] > 0),
-                    married=bool(rulers is not None and rulers.married(sid, other, year))))
+                    married=bool(rulers is not None and rulers.married(sid, other, year)),
+                    owed=self.owed.get((sid, other), -1) > year,
+                    restraint=self._restraint(sid, other, pair, rulers, religion, cfg)
+                    if self.truces.get(pair, -1) > year else 1.0,
+                    rep=float(self.reputation[other]) if other < len(self.reputation) else 0.0))
             for action, target in self.ai.decide(sit, cfg.decision_years):
                 pair = (min(sid, target), max(sid, target))
                 if action == "war" and pair not in self.pair_war:
-                    self._declare(state, sid, target)
+                    self._declare(state, sid, target, self.ai.aims.get(target, "conquest"))
                 elif action == "annex" and pair not in self.pair_war:
                     self._submit(state, target, sid)
                 elif action == "vassal" and pair not in self.pair_war:
                     self._make_vassal(state, target, sid, "submits")
                 elif action == "ally" and pair not in self.pair_war:
                     self.alliances[pair] = year + int(self.rng.integers(40, 150))
+
+    def _set_truce(self, state, pair, span, least=0):
+        """A truce between `pair` for a term drawn from `span` (at least `least` years),
+        remembering when it was sworn and how strong each side was then."""
+        years = max(int(self.rng.integers(*span)), int(least))
+        self.truces[pair] = max(self.truces.get(pair, -1) if least else -1, state.year + years)
+        n = len(self.power)
+        self.truce_info[pair] = {"year": state.year,
+                                 "pa": float(self.power[pair[0]]) if pair[0] < n else 0.0,
+                                 "pb": float(self.power[pair[1]]) if pair[1] < n else 0.0}
+
+    def _restraint(self, sid, other, pair, rulers, religion, cfg):
+        """How much a truce still holds `sid` back from war on `other` (1 = not at all, 0 =
+        forbids): less under a new ruler, after a shift in strength, between differing faiths,
+        and toward a state in bad standing; more within one universal faith."""
+        if not cfg.truce_breakable:
+            return 0.0
+        if any(p["payer"] == sid and p["payee"] == other for p in self.payments):
+            return 0.0                           # a payer refuses first
+        r = cfg.truce_restraint
+        info = self.truce_info.get(pair)
+        if info is not None:
+            since = rulers.since if rulers is not None else None
+            if since is not None and max(since[sid] if sid < len(since) else 0,
+                                         since[other] if other < len(since) else 0) > info["year"]:
+                r *= cfg.truce_new_ruler
+            p_s, p_o = (info["pa"], info["pb"]) if sid == pair[0] else (info["pb"], info["pa"])
+            if p_s > 0 and p_o > 0 and max(sid, other) < len(self.power):
+                now = self.power[sid] / max(self.power[other], 1e-9)
+                r *= max(1.0, now / (p_s / p_o))
+        if religion is not None:
+            f = religion.relation(sid, other)
+            r *= cfg.truce_faith_differ if f < 0 else (cfg.truce_faith_shared if f > 0 else 1.0)
+        if other < len(self.reputation):
+            r *= np.exp(-cfg.reputation_truce * min(self.reputation[other], 0.0))
+        return float(min(r, 1.0))
 
     def _submit(self, state, weak, strong):
         """A small neighbour bows to an overwhelming power and is absorbed without war."""
@@ -1854,7 +2155,7 @@ class States(System):
             state.event("state", f"The {records[weak]['title']} submits to the {records[strong]['title']}.",
                         state_id=strong, absorbed=weak)
 
-    def _declare(self, state, attacker, defender):
+    def _declare(self, state, attacker, defender, aim="conquest"):
         records = state.tables["states"]
         year = state.year
         allies = [s for s in self.alive_ids()
@@ -1867,6 +2168,9 @@ class States(System):
             allies.append(top)
         side_a = [int(attacker)] + [int(v) for v in np.flatnonzero(self.overlord[:len(records)] == attacker)
                                     if records[v]["ended"] is None and v != defender]
+        # ... and a beaten neighbour bound by a peace to fight in its victor's wars.
+        side_a += [int(s) for s, (w, until) in self.bound.items() if w == attacker and until > year
+                   and records[s]["ended"] is None and s != defender and s not in side_a]
         side_d = [int(defender)] + [int(s) for s in allies]
         side_d += [int(v) for d in list(side_d) for v in np.flatnonzero(self.overlord[:len(records)] == d)
                    if records[v]["ended"] is None and v not in side_a and v not in side_d]
@@ -1876,11 +2180,21 @@ class States(System):
                "defenders": side_d,
                "started": year, "ended": None, "outcome": None, "net": 0, "cells": 0,
                "capital_fell": False, "_weariness": 0.0, "battles": 0, "battles_won": 0, "_momentum": 0.0, "_score": 0.0,
-               "claim": round(float(self._claim_now.get((attacker, defender), 0.0)), 3)}
+               "claim": round(float(self._claim_now.get((attacker, defender), 0.0)), 3), "aim": aim, "terms": []}
         # Land that remembers the attacker's realm welcomes it back: its fronts push harder.
         war["_claim"] = state.config.claim_front * war["claim"]
         state.tables["wars"].append(war)
         self.wars[war["id"]] = war
+        pair = (min(attacker, defender), max(attacker, defender))
+        if self.truces.get(pair, -1) > year:     # a sworn truce broken: perjury, and a just cause for the wronged
+            war["broke_truce"] = True
+            self.truces.pop(pair, None)
+            cfg = state.config
+            self.cohesion[attacker] = max(0.02, self.cohesion[attacker] - cfg.truce_break_cohesion)
+            self.reputation[attacker] -= cfg.reputation_break
+            if self._notable(attacker, defender):
+                state.event("war", f"The {records[attacker]['title']} breaks its truce with the "
+                                   f"{records[defender]['title']}.", war=war["id"])
         for a in war["attackers"]:
             for d in war["defenders"]:
                 self.pair_war[(min(a, d), max(a, d))] = war["id"]
@@ -1911,6 +2225,11 @@ class States(System):
                 pace = (rulers.factor("martial", [a0], -0.5 * cfg.ruler_martial)[0]
                         * max(rulers.factor("diplomacy", [a0, d0], cfg.ruler_diplomacy)))
             war["_weariness"] += dt / cfg.war_years * pace
+            if cfg.treasury:          # unpaid soldiers: a war led from an empty treasury ends sooner
+                lead = (war["attackers"][0], war["defenders"][0])
+                if any(s < len(self.revenue) and self.treasury[s] <= 0.01 * self.revenue[s]
+                       and not (s < len(self.chief) and self.chief[s]) for s in lead):
+                    war["_weariness"] += dt / cfg.war_years * cfg.treasury_broke_weariness
             chance = 1 - np.exp(-dt / cfg.war_years * war["_weariness"])
             if alive and not war["capital_fell"] and self.rng.random() >= chance:
                 continue
@@ -1933,10 +2252,16 @@ class States(System):
                 for s in war["defenders"]:
                     pair = (min(x, s), max(x, s))
                     self.pair_war.pop(pair, None)
-                    self.truces[pair] = state.year + int(self.rng.integers(*cfg.truce_years))
+                    self._set_truce(state, pair, cfg.truce_draw if cfg.truce_terms else cfg.truce_years)
             del self.wars[wid]
             if alive and net != 0:
                 self._peace(state, war, a if net > 0 else d, d if net > 0 else a, abs(net))
+                # Terms that gave something keep a longer peace (at least while an indemnity is paid).
+                if cfg.truce_terms and set(war.get("terms") or []) & {"land", "indemnity", "tribute", "tolls"}:
+                    least = cfg.indemnity_term if "indemnity" in war["terms"] else 0
+                    for x in war["attackers"]:
+                        for s in war["defenders"]:
+                            self._set_truce(state, (min(x, s), max(x, s)), cfg.truce_won, least)
             if alive and war["cells"] > 0 and self._notable(a, d):
                 ra, rd = records[a], records[d]
                 if net > 0:
@@ -2298,7 +2623,7 @@ class States(System):
                     rec["kinds"] = [[state.year, "kingdom"]]
                     self._rec_version += 1
                 pair = (min(sid, new), max(sid, new))
-                self.truces[pair] = state.year + int(self.rng.integers(*cfg.truce_years))
+                self._set_truce(state, pair, cfg.truce_breakaway if cfg.truce_terms else cfg.truce_years)
                 born.append(new)
             # Stray pockets with no route to any seat stay with the old state.
             self.cohesion[sid] = self.rng.uniform(0.35, 0.55)
@@ -2369,7 +2694,7 @@ class States(System):
                 rec["kinds"] = [[state.year, "kingdom"]]
                 self._rec_version += 1
             pair = (min(sid, new), max(sid, new))
-            self.truces[pair] = state.year + int(self.rng.integers(*cfg.truce_years))
+            self._set_truce(state, pair, cfg.truce_breakaway if cfg.truce_terms else cfg.truce_years)
             if self._notable(sid, sid) or pop[cells].sum() >= max(NOTABLE, self._world_people * self._notable_share) / 3:
                 rec = records[new]
                 state.event("state", f"The lands around {rec['capital_name']} break away from the "
@@ -2405,6 +2730,8 @@ class States(System):
                                                                and self.overlord[v] == s) for s in alive
                                               if s >= len(self.overlord) or self.overlord[s] == 0), default=0) / total),
             "vassals": int(sum(1 for s in alive if s < len(self.overlord) and self.overlord[s] > 0)),
+            "tributaries": sum(1 for p in self.payments if p["kind"] == "tribute"),
+            "indemnities": sum(1 for p in self.payments if p["kind"] == "indemnity"),
             "wars": len(self.wars),
             "wars_started": len(state.tables["wars"]),
             "war_deaths_per_year": self._deaths / self.every,

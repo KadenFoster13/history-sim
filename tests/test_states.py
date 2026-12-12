@@ -174,9 +174,13 @@ class DecisionTests(unittest.TestCase):
         sit = Situation(id=1, year=0, power=1e6, cohesion=0.8, aggression=1.0, wars=0, neighbours=[weak])
         attacks = sum(any(a == ("war", 2) for a in ai.decide(sit, 10)) for _ in range(200))
         self.assertGreater(attacks, 20)
-        truce = Neighbour(**{**weak.__dict__, "truce": True})
+        truce = Neighbour(**{**weak.__dict__, "truce": True, "restraint": 0.0})
         sit.neighbours = [truce]
-        self.assertFalse(any(ai.decide(sit, 10) for _ in range(100)))
+        self.assertFalse(any(ai.decide(sit, 10) for _ in range(100)))     # a binding truce holds
+        loose = Neighbour(**{**weak.__dict__, "truce": True, "restraint": 0.2})
+        sit.neighbours = [loose]
+        broken = sum(any(a == ("war", 2) for a in ai.decide(sit, 10)) for _ in range(200))
+        self.assertLess(broken, attacks)                                   # a truce restrains
 
 
 if __name__ == "__main__":

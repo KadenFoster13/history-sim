@@ -417,7 +417,28 @@ class SimConfig:
     tactic_learn_lost: float = 0.25     # chance a side beaten by a tactic learns it (copies or meets it), per battle
     tactic_learn_won: float = 0.08      # ... a side that beat it anyway
     tactic_spread_years: float = 400.0  # in peace, neighbours take up each other's tactics over about this long
-    truce_years: tuple = (30, 100)      # truce after a war, years (random in this range)
+    truce_years: tuple = (30, 100)      # truce after a war, years (random in this range; see truce_terms)
+    # Breakable truces and reputation (0.48.0).
+    truce_terms: bool = False           # truce lengths follow the peace (else truce_years):
+    truce_draw: tuple = (10, 25)        # ... a draw or a win that took nothing,
+    truce_won: tuple = (20, 40)         # ... land or an indemnity (and at least as long as it is paid),
+    truce_breakaway: tuple = (10, 30)   # ... a province that broke away and its old state
+    truce_breakable: bool = True        # a truce restrains war rather than forbidding it:
+    truce_restraint: float = 0.2        # ... war desire against a truce partner x this, x the factors below (at most 1),
+    truce_new_ruler: float = 2.0        # ... x this if either throne changed hands since it was sworn,
+                                        # ... x how much stronger than the partner we have grown since (if we have),
+    truce_faith_differ: float = 1.5     # ... x this between differing organised faiths,
+    truce_faith_shared: float = 0.5     # ... x this within one universal faith (the church backs oaths);
+                                        # a payer stops paying only by refusing (which ends the truce)
+    truce_break_cohesion: float = 0.05  # a ruler who breaks a truce loses this cohesion (perjury)
+    truce_break_morale: float = 0.1     # ... and the wronged side fights with this much more morale
+    reputation_halflife: float = 50.0   # reputation (0 = neutral, below = bad standing) returns toward 0 so fast
+    reputation_break: float = 0.3       # breaking a truce costs this much reputation,
+    reputation_refuse: float = 0.1      # ... refusing tribute or an indemnity this much,
+    reputation_conquest: float = 0.0    # ... an unprovoked conquest this x the loser's people taken (off until coalitions)
+    reputation_alliance: float = 2.0    # alliances form at x exp(this x (both sides' reputation)),
+    reputation_truce: float = 2.0       # ... truces with a state hold others back x exp(-this x its reputation),
+    reputation_coalition: float = 1.0   # ... and neighbours seek allies against it at a threat x exp(this x its reputation)
     conquest_loss: float = 0.05         # share of a cell's people lost when it is conquered
     hill_defence: float = 0.6           # defence bonuses (log strength) for rough ground,
     river_defence: float = 0.4          # ... a great river,
@@ -436,6 +457,38 @@ class SimConfig:
     peace_annex_hold: float = 1.0       # ... or is annexed if together they fit within this x what the winner holds
     win_cohesion: float = 0.05          # a won war adds this cohesion to the winner (the loser loses it)
     win_drive: float = 0.1              # ... and this drive to expand
+    # Treasuries and richer peace terms (0.47.0): money a state puts by, spends on war and
+    # pays or receives at a peace (indemnities, tribute without vassalage, port tolls).
+    treasury: bool = True               # states keep treasuries; peace terms may be paid in money
+    treasury_save: float = 0.1          # share of its revenue a state puts by each year of peace,
+    treasury_cap_years: float = 3.0     # ... up to this many years' revenue
+    treasury_war_cost: float = 0.3      # a year of war costs this share of revenue (nothing is put by)
+    treasury_coinage: float = 0.5       # revenue (taxable people) x (1 + this) with coinage,
+    treasury_bureaucracy: float = 0.5   # ... and x (1 + this) with officials
+    treasury_soldiers: float = 0.1      # a full treasury hires up to this much more strength (mercenaries),
+    treasury_refill: float = 1.0        # ... and makes lost armies good up to (1 + this) x as fast
+    treasury_broke_weariness: float = 0.5  # a war led by a state with an empty treasury wearies this much faster
+    treasury_broke_cohesion: float = 0.03  # cohesion lost a year x the share of revenue a state owes but cannot pay
+    peace_money: bool = True            # peace terms in money and service (indemnity, tribute, provinces overseas)
+    vassal_cost: float = 0.5            # a vassal keeps (1 - this x tribute_share) of its own strength
+    indemnity_min: float = 0.02         # a war won by this share of the loser's land (or in the field) ends in an indemnity:
+    indemnity_years: float = 2.0        # ... up to this many years of the loser's revenue,
+    indemnity_term: float = 20.0        # ... paid over this many years (less for land ceded)
+    pay_power: float = 1.0              # a payer loses this x the share of its revenue it pays, of its strength;
+    receive_power: float = 0.5          # ... its payee gains this x what it receives / its own revenue (at most +50%)
+    tributary_share: float = 0.15       # tribute without vassalage: this share of revenue a year, from a loser a
+                                        # nomad winner, a smaller one or a distant one cannot rule, until ...
+    tributary_refuse: float = 1.5       # ... the payer is this x as strong as its payee and stops
+    indemnity_refuse: float = 1.5       # an indemnity or toll is refused once the payer is this x as strong
+    default_war: float = 0.4            # war desire against a neighbour who stopped paying us (x temper),
+    default_years: float = 50.0         # ... for this long after
+    province_reach: float = 1.5         # a war for mines or a claim takes them within this x the winner's reach
+                                        # of its capital (by land, or by sea from its coast), not only near the border
+    forced_alliance: bool = False       # a beaten neighbour much weaker than its victor must fight in its wars:
+    forced_alliance_ratio: float = 1.5  # ... when the victor is this x as strong,
+    forced_alliance_years: tuple = (30, 80)  # ... for this long
+    trade_rights: float = 0.0           # a winner takes this share of a trade-rich loser's tolls (its revenue beyond
+    trade_rights_years: float = 50.0    # ... its share of trade), over this many years
     submit_chance: float = 0.15         # ... may submit without war (chance each time rulers decide)
     alliance_threat: float = 3.0        # a neighbour this many times stronger makes states seek allies
     alliance_chance: float = 0.3        # chance a threatened state forms an alliance when it decides
