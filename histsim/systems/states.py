@@ -388,7 +388,11 @@ class States(System):
             self.power[vs] = self.power[vs] * (1 - cfg.vassal_cost * cfg.tribute_share)   # tribute leaves the vassal
         if cfg.treasury:
             self._money(state, n, flat, pop, mode, knows, way)
-        self.reach = cfg.reach_km * (1 + cfg.reach_growth * np.log10(1 + self.people / 1e5))
+        # Unlettered rulers keep no records and send no written orders: size carries their
+        # grip less far.
+        growth = cfg.reach_growth * (cfg.reach_growth_unlettered + (1 - cfg.reach_growth_unlettered) * knows["writing"])
+        base_reach = cfg.reach_km * (1 + growth * np.log10(1 + self.people / 1e5))
+        self.reach = base_reach.copy()
         # The technology of rule carries a state's grip further.
         self.reach *= (1 + cfg.writing_reach * knows["writing"] + cfg.roads_reach * knows["roads"]
                        + cfg.riding_reach * knows["riding"] + cfg.bureaucracy_reach * knows["bureaucracy"]
@@ -408,9 +412,20 @@ class States(System):
                 self._store = np.where(self.people > 0, weighted / np.maximum(self.people, 1e-9), 1.0)
                 self._store_year = state.year
             self.reach *= cfg.unstorable_reach + (1 - cfg.unstorable_reach) * self._store[:n]
-        chief = self._lookups(n)[1]
+        caps, chief = self._lookups(n)
         self.chief = chief
-        self.reach[:len(chief)][chief] *= cfg.chiefdom_reach         # chiefs rule only nearby
+        self.centres = self._centres(state, n, caps)
+        if cfg.chief_tiers:
+            # A chief rules as far as the lesser chiefs under him carry his word: a simple
+            # chiefdom about a day's walk around its seat, a paramount one over several
+            # lesser centres much further (Mississippian chiefdoms ~30-40 km apart; a
+            # Hawaiian island chiefdom ~100-150 km across). Not his headcount.
+            tier = np.minimum(self.centres / max(cfg.kingdom_centres, 1), 1.0)
+            chief_km = cfg.chief_reach_km + (cfg.chief_paramount_km - cfg.chief_reach_km) * tier
+            factor = self.reach / np.maximum(base_reach, 1e-9)       # what else carries it (crops that keep, rulers)
+            self.reach[:len(chief)][chief] = (chief_km * factor)[:len(chief)][chief]
+        else:
+            self.reach[:len(chief)][chief] *= cfg.chiefdom_reach     # chiefs rule only nearby
         self.worth = worth.reshape(own.shape)
         # Each cell's local strength: its state's power, fading with travel distance from the
         # capital. (Distances are measured to cell centres, half a cell inside a border: on
@@ -427,6 +442,24 @@ class States(System):
         if len(self.chief) < n:
             self.knows = self._knows(state, n)
             self.chief = self._lookups(n)[1]
+
+    def _centres(self, state, n, caps):
+        """Lesser centres per state: the seats of other states in its land (chiefdoms it took
+        in, or that fell within seat_memory_years: their chiefly lineages still lead the
+        district) and its vassals. (Settlements record only notable towns, too few to count
+        district seats by.)"""
+        own = state.cells["state"].ravel()
+        recent = state.year - state.config.seat_memory_years
+        seats = np.array([r["capital"] for r in self.records
+                          if r is not None and (r["ended"] is None or r["ended"] >= recent)], np.int64)
+        seats = np.unique(seats)
+        holder = own[seats]
+        cnt = np.bincount(holder[holder > 0], minlength=n)[:n].astype(np.float64)
+        cnt -= (own[np.minimum(caps[:n], own.size - 1)] == np.arange(n))   # its own seat
+        if len(self.overlord) >= n:
+            vs = np.flatnonzero(self.overlord[:n] > 0)
+            np.add.at(cnt, self.overlord[vs], 1)
+        return np.maximum(cnt, 0)
 
     def _lookups(self, n):
         """Capitals and which states are chiefdoms, by state id (rebuilt only when a state is
@@ -499,6 +532,7 @@ class States(System):
             self._last_admin = state.year
             self._admin(state)
             self._vassals(state)
+        self._fallen_empires(state)
         self._stats(state)
 
     # ------------------------------------------------------------- cohesion
@@ -2354,6 +2388,11 @@ class States(System):
         biggest = np.zeros(n)
         if size is not None:
             np.maximum.at(biggest, state.cells["state"].ravel(), size.ravel().astype(np.float64))
+        if cfg.kingdom_tiers:   # a kingdom: three tiers of rule above the village, among ranked people
+            centres = self._centres(state, n, self._lookups(n)[0])
+            ranked = np.bincount(state.cells["state"].ravel(), weights=(state.cells["population"]
+                                 * state.cells["ranking"]).ravel(), minlength=n)[:n]
+            rank = ranked / np.maximum(self.people[:n], 1e-9)
         for sid in range(1, n):
             rec = records[sid]
             if rec is None or rec["ended"] is not None:
@@ -2380,8 +2419,9 @@ class States(System):
                 kind = "empire"
             elif kind == "empire" and realm[sid] >= cfg.empire_min_people * cfg.empire_keep and still:
                 pass
-            elif people >= cfg.kingdom_people and (cap_size >= cfg.kingdom_capital_min
-                                                    or people >= 2 * cfg.kingdom_people):
+            elif people >= cfg.kingdom_people and (
+                    (centres[sid] >= cfg.kingdom_centres and rank[sid] >= cfg.kingdom_rank) if cfg.kingdom_tiers
+                    else (cap_size >= cfg.kingdom_capital_min or people >= 2 * cfg.kingdom_people)):
                 kind = "kingdom"
             elif kind in ("kingdom", "empire") and people >= cfg.kingdom_people / 2:
                 kind = "kingdom"
@@ -2392,6 +2432,25 @@ class States(System):
             if kind != rec["kind"]:
                 self._new_kind(state, sid, kind)
         self._largest_event(state)
+
+    def _fallen_empires(self, state):
+        """An empire that loses most of its realm (lands conquered, vassals gone) is no empire
+        from then on, not at the next review: Assyria after Nineveh fell in 612 BCE. It
+        drops to a kingdom (or a chiefdom if too small even for that); the next review
+        settles the rest."""
+        cfg = state.config
+        n = min(len(self.records), len(self.people))
+        if n <= 1:
+            return
+        keep = cfg.empire_min_people * cfg.empire_keep
+        ov = self.overlord[:n]
+        for sid in self.alive_ids():
+            rec = self.records[sid]
+            if sid >= n or rec["kind"] != "empire":
+                continue
+            realm = float(self.people[sid]) + float(self.people[:n][ov == sid].sum())
+            if realm < keep:
+                self._new_kind(state, sid, "kingdom" if self.people[sid] >= cfg.kingdom_people / 2 else "chiefdom")
 
     def _peoples_ruled(self, state, n):
         """By state: how many other peoples (cultures) and language families each make up at

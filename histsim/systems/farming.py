@@ -75,7 +75,7 @@ STORABLE = {"temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "slo
 
 
 @njit(cache=True)
-def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
+def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood, flood_dry, slope,
                   stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts):
     """The intensification ceiling of one cell (see Farming.ceiling)."""
     steep_slope, hoe, plough_c, manure_c, irrigated, paddy_c = (consts[0], consts[1], consts[2], consts[3],
@@ -110,7 +110,7 @@ def _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryn
     if paddy and suit_wet[i] > use:
         use = min(suit_wet[i], 1.0)
     water = min(max(flood[i] / 0.4, 0.0), 1.0) * use
-    dug = irrigable[i] * dryness[i] * canals
+    dug = irrigable[i] * canal_dry[i] * canals     # villages where rain fails; kingdoms further (Farming._canal_dry)
     if lift:      # water-lifting wheels (noria, saqiya) water land canals can't reach
         dug = min(dug * (1 + lift_c), 1.0)
     if dug > water:
@@ -236,16 +236,16 @@ def _within_kernel(sums, where, half, reach, near):
 
 
 @njit(cache=True, parallel=True)
-def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry, slope,
+def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood, flood_dry, slope,
                     stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts, out):
     for i in prange(out.shape[0]):
-        out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood, flood_dry,
+        out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood, flood_dry,
                                slope, stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts)
 
 
 @njit(cache=True, parallel=True)
 def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
-                     tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c, flood_dry, slope,
+                     tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood_c, flood_dry, slope,
                      stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts, intensity, has_intensity, arable, flood, grazing, fish, area,
                      farmer_density, herder_density, flood_yield, mixed_herds, fish_density, fish_intensive, cap, mode):
     for i in prange(land.shape[0]):
@@ -255,7 +255,7 @@ def _capacity_kernel(land, crop_best, crop_sum, herd, forage, precip, cold,
         crops = crop_best[i] + 0.25 * (crop_sum[i] - crop_best[i])
         farm = farmer_density * crops * arable[i] * weather * (1 + flood_yield * flood[i])
         if has_intensity:
-            ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, flood_c,
+            ceil = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood_c,
                                  flood_dry, slope, stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts)
             farm = farm * (1 + (ceil - 1) * intensity[i])
         if farm > 0:
@@ -633,11 +633,30 @@ class Farming(System):
             self.flood_dry = (self.flood_dry * np.clip((timing - cfg.flood_time_none)
                                                        / (cfg.flood_time_full - cfg.flood_time_none), 0, 1)
                               ).astype(np.float32)
+        # Basin flooding works where the flood drains in time to sow a cool-season crop in the
+        # wet silt (the Nile, the Indus's rabi); where winters freeze, crops stand in the field
+        # through a summer flood and it drowns them (the Danube, the Dnieper, the Yellow River).
+        if cfg.flood_winter_full_c > cfg.flood_winter_none_c:
+            cm = getattr(world, "coldest_month_c", None)
+            if cm is not None:
+                self.flood_dry = (self.flood_dry * np.clip((cm - cfg.flood_winter_none_c)
+                                                           / (cfg.flood_winter_full_c - cfg.flood_winter_none_c), 0, 1)
+                                  ).astype(np.float32)
         # Canals are worth digging where it's dry for the warmth (rain well short of what could
         # evaporate): North China, the Deccan and the Ganges, not cool Russia at 700 mm a year.
+        # Villages dig canals only where rain farming fails; where it works but falls short,
+        # only a kingdom's corvee digs and keeps them (North China's Zhengguo canal, Moorish Spain).
+        self.dryness_village = np.clip((cfg.village_canal_none_aridity - aridity)
+                                       / max(cfg.village_canal_none_aridity - cfg.village_canal_full_aridity, 1e-6),
+                                       0, 1).astype(np.float32)
         self.dryness = np.clip((cfg.canal_water_none_aridity - aridity)
                                / (cfg.canal_water_none_aridity - cfg.canal_water_full_aridity), 0, 1
                                ).astype(np.float32)
+        # How closely the harvest follows a swing in rain: fully where water limits the crop,
+        # rain_response_humid of it where rain is ample (there warmth, sun and soil set it).
+        limited = np.clip((cfg.rain_response_none_aridity - aridity)
+                          / max(cfg.rain_response_none_aridity - cfg.rain_response_full_aridity, 1e-6), 0, 1)
+        self.rain_response = (cfg.rain_response_humid + (1 - cfg.rain_response_humid) * limited).astype(np.float32)
         # A flood renews the soil every year, so floodplain fields are cropped every year from
         # the start (no fallow): as productive as fully intensified rain-fed fields. As a share
         # of the irrigated ceiling, the least intensity a farmed floodplain has.
@@ -744,7 +763,7 @@ class Farming(System):
             extra = getattr(climate, "extra_rain_mm", None)
             if extra is not None:   # the early-Holocene monsoon's added rain, as a share of today's
                 precip = precip + extra / np.maximum(state.world.precip_mm, 50.0)
-            precip = np.ascontiguousarray(precip, np.float32)
+            precip = np.ascontiguousarray(1 + (precip - 1) * self.rain_response, np.float32)
             # Floods fail with the rain upstream (abrupt droughts: the low Niles of ~2200 BCE).
             ff = getattr(climate, "flood_factor", None)
             self._flood_now = self.flood if ff is None else (self.flood * ff).astype(np.float32)
@@ -950,7 +969,8 @@ class Farming(System):
         irrigable = self.irrigable if upkeep is None else self.irrigable * (1 - self.dryness * (1 - upkeep))
         return (tech, len(tech) > 1, bits, state.cells["tamed"].ravel(), wet, suit_wet,
                 np.ascontiguousarray(irrigable, np.float32).ravel(),
-                self.dryness.ravel(), getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
+                self.dryness.ravel(), self._canal_dry(state).ravel(),
+                getattr(self, "_flood_now", self.flood).ravel(), self.flood_dry.ravel(),
                 self.slope.ravel(),
                 self.stream.ravel(), self.heavy.ravel(), self._quality_arable(state).ravel(),
                 self._works(state).ravel(), self.lakeside.ravel(), self.dry_rain.ravel(), self.tank.ravel(), consts)
@@ -976,6 +996,14 @@ class Farming(System):
         silt = 0.5 ** (dt / cfg.canal_silt_years)
         repair = 0.5 ** (dt / cfg.canal_repair_years)
         up[:] = np.where(up > due, due + (up - due) * silt, due - (due - up) * repair)
+
+    def _canal_dry(self, state):
+        """How much canals water each cell: the village measure, or the wider one where a
+        kingdom or empire's corvee works the land."""
+        dv = getattr(self, "dryness_village", None)
+        if dv is None:
+            return self.dryness
+        return np.maximum(dv, self.dryness * self._works(state)).astype(np.float32)
 
     def _works(self, state):
         """1 where a kingdom or empire rules (corvee labour for watered land's works), else 0;
@@ -1125,7 +1153,7 @@ class Farming(System):
         wear = cfg.soil_exhaustion * self._wear * work * (1 - keep)
         # Salt: canal water on dry land (not a river's own flood, nor a flooded paddy, which
         # flush it).
-        salt = cfg.soil_salting * self.irrigable * self.dryness * canals * work * (1 - paddy)
+        salt = cfg.soil_salting * self.irrigable * self._canal_dry(state) * canals * work * (1 - paddy)
         # A flood that comes after the harvest (summer-rain rivers: the Nile, the Indus in
         # part) soaks the fields and drains away, flushing the salt; a spring flood (the
         # Tigris and Euphrates) comes with the crops in the field and is kept out, so canals
@@ -1170,6 +1198,17 @@ class Farming(System):
                           self._raid_now(pop.shape), cfg.raid_burden)
         farmed = (mode == FARMING) & (pop > 0)
         np.maximum(intensity, np.where(farmed, self.flood_floor, 0), out=intensity)
+        # Farmers settling herders' land bring the methods worked within reach (the share new
+        # farmers start from), so the land is judged by what they would feed there: farming
+        # takes it once that beats the herds. Intensity otherwise builds only on farmed land,
+        # and land first left to herders kept the first farmers' methods for ever. Where riders
+        # raid, settlers don't come (the Wild Fields stayed pasture until the 1700s).
+        if cfg.frontier_methods and cfg.intensity_borrow > 0:
+            herders = (mode == HERDING) & (pop > 0)
+            settle = cfg.intensity_borrow * self._known_methods(state, intensity)
+            if cfg.raid_burden > 0:
+                settle = settle * (1 - np.clip((1 - self._raid_now(pop.shape)) / cfg.raid_burden, 0, 1))
+            np.maximum(intensity, np.where(herders, settle, 0), out=intensity)
 
     def _keep_worked_level(self, state, intensity):
         """Intensity is a share of the ceiling, so a method that raises the ceiling would

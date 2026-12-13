@@ -158,6 +158,8 @@ class SimConfig:
     salt_floor: float = 0.45            # salting stops at this soil health (fallow, barley): yields fall, then hold
     flood_time_none: float = 0.3        # a flood waters fields (no canals) only if this share of its river's water or more is summer rain,
     flood_time_full: float = 0.6        #   fully from this share (the Nile ~0.8; the Tigris and Euphrates ~0.27)
+    flood_winter_none_c: float = 2.0    # ... and only where farmers sow after it drains: none with a coldest month this cold
+    flood_winter_full_c: float = 8.0    #   (crops stand through the summer flood: the Danube, the Yellow River), fully from this
     salt_flush_from: float = 0.4        # a flood flushes salt once this share of its river's water is summer rain,
     salt_flush_full: float = 0.7        #   fully from this share (the Nile ~0.8; the Tigris and Euphrates ~0.3)
     manure_keeps_soil: float = 0.8      # share of wear that manure and rotation prevent
@@ -171,7 +173,13 @@ class SimConfig:
     flood_water_full_aridity: float = 0.3  # a flood's water counts fully where rain / evaporation is below this,
     flood_water_none_aridity: float = 1.0  #   not at all above this (it still brings silt; paddies always use it)
     canal_water_full_aridity: float = 0.5   # canals water dry land fully where rain / evaporation is below this,
-    canal_water_none_aridity: float = 1.2   #   not at all above this
+    rain_response_humid: float = 0.33   # share of a swing in rain the harvest follows where rain is ample (wheat in
+                                        # northern France hardly notices a dry decade; wet years can be the worse);
+    rain_response_full_aridity: float = 0.5   # all of it where rain / evaporation is below this (water-limited),
+    rain_response_none_aridity: float = 1.2   # ... rain_response_humid of it above this
+    canal_water_none_aridity: float = 1.2   #   not at all above this, where a kingdom's corvee digs and keeps them;
+    village_canal_full_aridity: float = 0.25  # villages dig them only where rain farming fails: fully below this,
+    village_canal_none_aridity: float = 0.75  #   not at all above this (Mesopotamia, Egypt, Central Asia; not the Danube or North China)
     rainforest_clearing: float = 0.5   # share of rainforest farmland stone tools can't keep cleared (until iron)
     sod_breaking: float = 0.75          # share of grassland away from river bottoms hoes can't break (until the plough)
     raid_km: float = 300.0              # mounted herders raid farmland this far
@@ -189,6 +197,10 @@ class SimConfig:
     intensity_start: float = 0.2        # how slowly it begins (growth ~ this + intensity: compounding)
     intensity_borrow: float = 0.5       # farmers start from this share of the best methods within reach,
     intensity_reach_km: float = 400.0   # ... this far (across narrow seas too)
+    frontier_methods: bool = True       # herders' land is judged at what farmers from within reach would bring
+                                        # (intensity_borrow x the best methods there), so farming takes it once that
+                                        # feeds more (Slavic and German settlers ploughing Poland's and Hungary's
+                                        # pastures); off, herding land kept the first farmers' methods for ever
     intensity_neighbour: float = 1.0    # faster next to more intensive land (methods spread)
     state_intensify: float = 1.0        # faster inside a state (order, works, markets): x(1 + this)
     intensity_decay_years: float = 400.0  # half-life of intensity on emptied or abandoned land
@@ -298,7 +310,13 @@ class SimConfig:
     reach_km: float = 400.0             # how far a state's grip reaches (km of easy travel; grows
                                         # with its size; rough country counts as longer)
     reach_growth: float = 2.0           # reach x (1 + this x log10(1 + people / 100,000))
-    chiefdom_reach: float = 0.4        # chiefdoms reach only this share as far (~100 km)
+    reach_growth_unlettered: float = 0.5  # ... this share of that growth for rulers without writing (no records, no messengers)
+    chiefdom_reach: float = 0.4        # chiefdoms reach only this share as far (~100 km; when chief_tiers is off)
+    chief_tiers: bool = True            # a chief's reach comes from the lesser centres he rules, not his people:
+    chief_reach_km: float = 50.0        #   a simple chiefdom (a seat over villages) about a day's walk,
+    chief_paramount_km: float = 160.0   #   a paramount chiefdom (a seat over kingdom_centres lesser centres) this far;
+                                        #   lesser centres: seats of other states in its land (taken in, or fallen
+    seat_memory_years: float = 300.0    #   within this many years: their headmen's lineages still lead) and its vassals
     river_travel: float = 0.5           # along a great river boats carry rulers, soldiers and tribute: travel costs
     river_travel_flow: float = 1000.0   #   at most this (an open plain is 1) where a river this big (m3/s) runs (the Nile)
     unstorable_reach: float = 0.25      # reach x this for a state living on crops that don't keep (roots, tree crops)
@@ -507,7 +525,10 @@ class SimConfig:
     collapse_max_successors: int = 4    # ... at most this many
     min_rebel_cells: int = 4            # smallest region that can break away
     kingdom_people: float = 150_000.0   # people for a state to count as a kingdom
-    kingdom_capital_min: float = 10_000.0  # ... with a capital city at least this big (or twice the people)
+    kingdom_capital_min: float = 10_000.0  # ... with a capital city at least this big (or twice the people; when kingdom_tiers is off)
+    kingdom_tiers: bool = False         # ... or instead (tried; it let churning chiefdoms of Europe become kingdoms first)
+    kingdom_centres: int = 3            #   a seat over this many lesser centres (three tiers of rule
+    kingdom_rank: float = 0.5           #   above the village, Wright and Johnson) and its people's ranking at least this
     empire_keep: float = 0.5            # an empire is one until it falls below this share of empire_min_people
     empire_min_people: float = 1_500_000.0  # an empire rules at least this many (with its vassals),
     empire_own_share: float = 0.35      # ... and rules others: under this share of its own people
