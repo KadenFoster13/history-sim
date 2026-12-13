@@ -607,6 +607,11 @@ class Farming(System):
         # to hunters and herders) until the plough.
         self._grassland = world.biome == BIOME_ID["Grassland"]
         self._bottoms = np.clip(self.irrigable / 0.5, 0, 1).astype(np.float32)
+        # Temperate and boreal forest, farmed as far as it is cleared (see _clear_forest).
+        # Temperate rainforest has its own rule (rainforest_clearing); floodplains are open
+        # as far as they flood.
+        self._forest = np.isin(world.biome, [BIOME_ID["Temperate forest"], BIOME_ID["Boreal forest"]])
+        self._forest_open = np.maximum(cfg.forest_open, np.clip(self.flood / 0.4, 0, 1)).astype(np.float32)
         self.km_per_px = world.grid.km_per_px
         self.dpp = world.grid.dpp
         self.cos_lat = np.maximum(np.cos(np.radians(world.grid.lat[:, 0])), 0.05)
@@ -674,6 +679,9 @@ class Farming(System):
         state.add_layer("intensity", np.float32, record="snapshot")
         state.add_layer("soil", np.float32, fill=1.0, record="snapshot")    # soil health (1 = unworn)
         state.add_layer("drained", np.float32, record="snapshot")
+        state.add_layer("cleared", np.float32, fill=1.0, record="snapshot")  # share of forest farmland cleared
+        if cfg.forest_clearing:
+            state.cells["cleared"][self._forest] = self._forest_open[self._forest]
         state.add_layer("upkeep", np.float32, fill=1.0, record="snapshot")   # share of the canals kept clear (see _upkeep)   # share of the cell's marsh made fields
         # How fast farmed soil wears: poor soils fastest, and hot, wet climates leach them
         # (the Amazon, the Congo, Brazil's shield: slash-and-burn needs 10-20 years of fallow).
@@ -777,7 +785,8 @@ class Farming(System):
         _capacity_kernel(np.ascontiguousarray(land).ravel(), crop_best.ravel(), crop_sum.ravel(), herd.ravel(),
                          np.ascontiguousarray(forage, np.float32).ravel(), precip.ravel(), cold.ravel(),
                          *self._ceiling_inputs(state),
-                         np.zeros(1, np.float32) if intensity is None else intensity.ravel(),
+                         np.zeros(1, np.float32) if intensity is None
+                         else np.ascontiguousarray(intensity * self._fields(state), np.float32).ravel(),
                          intensity is not None, self._raided(state, self._cleared_arable(state)).ravel(),
                          np.maximum(getattr(self, "_flood_now", self.flood),
                                     cfg.volcanic_yield * self.volcanic).astype(np.float32).ravel(),
@@ -899,6 +908,36 @@ class Farming(System):
         """Share of the farmland's yield raids leave (1 = none), as last worked out."""
         r = getattr(self, "_raid", None)
         return np.ones(shape, np.float32) if r is None else np.ascontiguousarray(r.reshape(shape), np.float32)
+
+    def _fields(self, state):
+        """Share of each cell's farmland that can be worked as fields: 1, or in forest the share
+        cleared. Shifting cultivation farms the whole forest at the first farmers' density
+        (slash, burn, crop a few years, leave it decades to regrow: forest fallow); shorter
+        fallow, the plough, manure and the methods after it need land cleared for good, so
+        intensity counts only on the cleared share."""
+        cleared = state.cells.get("cleared")
+        if not state.config.forest_clearing or cleared is None:
+            return np.float32(1.0)
+        return cleared
+
+    def _clear_forest(self, state):
+        """Farmers fell the forest for fields: the cleared share grows by forest_clear_rate x
+        farmers per km2 (x forest_clear_iron with iron axes) of what is still wooded, so dense
+        land clears in centuries and thin land in millennia. Where nobody farms, clearings
+        grow back toward forest_open (half-life forest_regrow_years: Europe's fields went
+        back to wood after the Black Death)."""
+        cfg, dt = state.config, self.every
+        if not cfg.forest_clearing:
+            return
+        c = state.cells["cleared"]
+        pop = state.cells["population"]
+        farmed = self._forest & (state.cells["subsistence"] == FARMING) & (pop > 0)
+        rate = cfg.forest_clear_rate * pop / self.area
+        if "tech" in state.cells and cfg.forest_clear_iron != 1:
+            rate = np.where(self.knows(state, "iron"), rate * cfg.forest_clear_iron, rate)
+        grown = 1 - (1 - c) * np.exp(-rate * dt)
+        back = self._forest_open + (c - self._forest_open) * 0.5 ** (dt / cfg.forest_regrow_years)
+        c[:] = np.where(farmed, grown, np.where(self._forest, np.minimum(c, back), c))
 
     def _cleared_arable(self, state):
         """Farmland share people can keep in crops: in rainforest, felling and keeping back
@@ -1254,6 +1293,7 @@ class Farming(System):
         keepers = {"farmers": (tamed & crop_bits) != 0, "herders": (tamed & animal_bits) != 0}
 
         self._intensify(state)
+        self._clear_forest(state)
         self._upkeep(state)
         self._drain(state)
         self._wear_soil(state)

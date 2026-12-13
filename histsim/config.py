@@ -182,6 +182,18 @@ class SimConfig:
     village_canal_none_aridity: float = 0.75  #   not at all above this (Mesopotamia, Egypt, Central Asia; not the Danube or North China)
     rainforest_clearing: float = 0.5   # share of rainforest farmland stone tools can't keep cleared (until iron)
     sod_breaking: float = 0.75          # share of grassland away from river bottoms hoes can't break (until the plough)
+    # Temperate and boreal forest is worked hard only as far as it is cleared, and clearing is
+    # work: Neolithic farmers of Europe and the Yangtze farmed it by forest fallow (slash and
+    # burn, then decades of regrowth); permanent fields came as the forest fell, over millennia,
+    # with the people who felled it (Gaul's under Rome, Germany's and Poland's in the medieval
+    # clearances, ~1000-1300), so thin lands stayed wooded. Intensity counts on the cleared share.
+    forest_clearing: bool = True        # off: all forest farmland can be worked hard the day farmers come
+    forest_open: float = 0.15           # share of forest farmland open when farmers come (glades, burns,
+                                        #   light soils; floodplains as far as they flood)
+    forest_clear_rate: float = 5e-5     # km2 a farmer clears a year (x the share still wooded):
+                                        #   the cleared share grows by this x farmers per km2
+    forest_clear_iron: float = 3.0      # ... x this with iron axes
+    forest_regrow_years: float = 150.0  # half-life of clearings left unfarmed (back toward forest_open)
     raid_km: float = 300.0              # mounted herders raid farmland this far
     raid_share_full: float = 0.3        # ... fully where they hold this share of the land around
     raid_burden: float = 0.85           # share of open farmland's yield raids take at full pressure
