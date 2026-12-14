@@ -194,6 +194,16 @@ class SimConfig:
                                         #   the cleared share grows by this x farmers per km2
     forest_clear_iron: float = 3.0      # ... x this with iron axes
     forest_regrow_years: float = 150.0  # half-life of clearings left unfarmed (back toward forest_open)
+    # Paddies are built by farmers' labour: bunds, levelled fields, channels. Early rice
+    # farmers had small plots on wet margins (Tianluoshan, Caoxieshan ~4000 BCE); the valley
+    # floors were levelled over millennia, faster with iron tools, and the lower Yangtze's
+    # marsh became polders mostly under the Tang and Song. Paddy water and the paddy bonus
+    # count only on the built share of a cell's level rice land; the rest is rain-fed rice.
+    paddy_works: bool = True
+    paddy_open: float = 0.15            # share in paddies before any building (natural wet margins)
+    paddy_build_rate: float = 5e-5      # share a farmer per km2 builds a year (x share not yet built)
+    paddy_build_iron: float = 3.0       # ... x this with iron tools
+    paddy_decay_years: float = 150.0    # half-life of paddies left unfarmed (back toward paddy_open)
     raid_km: float = 300.0              # mounted herders raid farmland this far
     raid_share_full: float = 0.3        # ... fully where they hold this share of the land around
     raid_burden: float = 0.85           # share of open farmland's yield raids take at full pressure

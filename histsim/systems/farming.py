@@ -682,6 +682,8 @@ class Farming(System):
         state.add_layer("cleared", np.float32, fill=1.0, record="snapshot")  # share of forest farmland cleared
         if cfg.forest_clearing:
             state.cells["cleared"][self._forest] = self._forest_open[self._forest]
+        state.add_layer("paddies", np.float32, fill=cfg.paddy_open if cfg.paddy_works else 1.0,
+                        record="snapshot")   # share of level rice land built into paddies (see _build_paddies)
         state.add_layer("upkeep", np.float32, fill=1.0, record="snapshot")   # share of the canals kept clear (see _upkeep)   # share of the cell's marsh made fields
         # How fast farmed soil wears: poor soils fastest, and hot, wet climates leach them
         # (the Amazon, the Congo, Brazil's shield: slash-and-burn needs 10-20 years of fallow).
@@ -994,7 +996,8 @@ class Farming(System):
         tech = state.cells.get("tech")
         tech = np.zeros(1, np.uint64) if tech is None else tech.ravel()
         wet = self.wet_grain if self.wet_grain is not None else -1
-        suit_wet = self.suit[wet].ravel() if wet >= 0 else np.zeros(1, np.float32)
+        suit_wet = (np.ascontiguousarray(self.suit[wet] * self._paddies(state), np.float32).ravel() if wet >= 0
+                    else np.zeros(1, np.float32))
         bits = np.array([INDEX[k] for k in ("canals", "terraces", "plough", "manuring", "iron", "heavy_plough",
                                             "rotation", "water_lift", "double_crop", "raised_fields",
                                             "intercropping")], np.int64)
@@ -1154,7 +1157,35 @@ class Farming(System):
         else:
             terraces = np.ones(state.shape, bool)
         level = np.clip(1 - self.slope / np.where(terraces, 20.0, 10.0), 0, 1)
-        return np.where(rice, level * np.clip(self.suit[self.wet_grain], 0, 1), 0).astype(np.float32)
+        return np.where(rice, level * np.clip(self.suit[self.wet_grain], 0, 1) * self._paddies(state),
+                        0).astype(np.float32)
+
+    def _paddies(self, state):
+        """Share of each cell's level rice land built into paddies: 1, or the paddies layer."""
+        built = state.cells.get("paddies")
+        if not state.config.paddy_works or built is None:
+            return np.float32(1.0)
+        return built
+
+    def _build_paddies(self, state):
+        """Rice farmers build paddies: the built share grows by paddy_build_rate x farmers per
+        km2 (x paddy_build_iron with iron tools) of what is not yet built, where they grow the
+        rice-like grain and dig canals. Paddies left unfarmed silt up and go back toward
+        paddy_open (half-life paddy_decay_years)."""
+        cfg, dt = state.config, self.every
+        if not cfg.paddy_works or self.wet_grain is None:
+            return
+        b = state.cells["paddies"]
+        pop = state.cells["population"]
+        rice = self.has(state, self.wet_grain) & (state.cells["subsistence"] == FARMING) & (pop > 0)
+        if "tech" in state.cells:
+            rice = rice & self.knows(state, "canals")
+        rate = cfg.paddy_build_rate * pop / self.area
+        if "tech" in state.cells and cfg.paddy_build_iron != 1:
+            rate = np.where(self.knows(state, "iron"), rate * cfg.paddy_build_iron, rate)
+        grown = 1 - (1 - b) * np.exp(-rate * dt)
+        back = cfg.paddy_open + (b - cfg.paddy_open) * 0.5 ** (dt / cfg.paddy_decay_years)
+        b[:] = np.where(rice, grown, np.minimum(b, np.maximum(back, cfg.paddy_open)))
 
     def _wear_soil(self, state):
         """Hard-worked farmland wears out, poor and leached soils fastest; irrigated dry land
@@ -1294,6 +1325,7 @@ class Farming(System):
 
         self._intensify(state)
         self._clear_forest(state)
+        self._build_paddies(state)
         self._upkeep(state)
         self._drain(state)
         self._wear_soil(state)
