@@ -53,8 +53,7 @@ class Technology(System):
         from scipy.ndimage import binary_dilation, label
         cfg = state.config
         shape = state.shape
-        near = maximum_filter(knows.reshape(shape).astype(np.uint8), size=2 * reach + 1,
-                              mode=("nearest", "wrap")).ravel() > 0
+        near = self._reach_box(knows.reshape(shape), reach).ravel()
         if t.group not in cfg.tech_cutoff_groups:
             return near                  # metals, farming, building: they spread, as before
         cache = self.__dict__.setdefault("_blocked", {})
@@ -77,6 +76,29 @@ class Technology(System):
         blocked = near & np.isin(flat, linked)
         cache[t.key] = (state.year, blocked)
         return blocked
+
+    def _reach_box(self, knows, reach):
+        """Cells within `reach` equator-cells of a True cell of `knows` (2-D), as a box of
+        that many km each way. Cells narrow toward the poles (by cos latitude), so the box
+        spans more columns there: 1,500 km is ~37 columns of an 800-wide map at the equator
+        but ~58 at 50 N (0.50.1; it had been 37 everywhere, ~960 km east-west at 50 N)."""
+        from scipy.ndimage import maximum_filter1d
+        h, w = knows.shape
+        cols = self.__dict__.setdefault("_near_cols", {}).get(reach)
+        if cols is None:
+            lat = np.abs(self.row_lat)
+            top = np.array([lat[max(0, r - reach):r + reach + 1].max() for r in range(h)])
+            cols = np.ceil(reach / np.maximum(np.cos(np.radians(top)), 1e-3)).astype(int)
+            self._near_cols[reach] = cols
+        v = maximum_filter1d(knows.astype(np.uint8), size=2 * reach + 1, axis=0, mode="nearest")
+        out = np.zeros((h, w), bool)
+        for c in np.unique(cols):
+            rows = cols == c
+            if 2 * c + 1 >= w:
+                out[rows] = v[rows].max(axis=1, keepdims=True) > 0
+            else:
+                out[rows] = maximum_filter1d(v[rows], size=2 * c + 1, axis=1, mode="wrap") > 0
+        return out
 
     def _far_known(self, state, tech, known, usable, idx):
         """For the peopled cells `idx`: the technologies someone within tech_contact_km over
@@ -118,6 +140,7 @@ class Technology(System):
         self.since = {i: np.full(world.ocean.size, np.inf, np.float32) for i, t in enumerate(TECHS)
                       if t.lag > 0 and t.group in cfg.tech_local_lag_groups}
         self.kpp = world.grid.km_per_px
+        self.row_lat = np.asarray(world.grid.lat)[:, 0]
         h, w = world.ocean.shape
         self.n = h * w
         self.xyz = np.stack(world.grid.xyz, axis=-1).reshape(-1, 3)
