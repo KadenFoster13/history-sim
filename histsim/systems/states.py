@@ -254,6 +254,7 @@ class States(System):
 
         state.add_layer("state", np.uint16, record="changes")
         state.add_layer("ranking", np.float32, record="snapshot")
+        state.add_layer("waste", np.float32, record="snapshot")   # farmland lying waste after invasions (0..1)
         state.add_layer("state_distance", np.float32, fill=np.inf, record="none")
         state.tables["states"] = self.records = [None]
         state.tables["wars"] = []
@@ -592,7 +593,11 @@ class States(System):
         # kingdoms (chiefly cycling); only a rare one, pressed together on a frontier or under
         # an able chief, breaks through.
         chief = self.chief[:n] if len(self.chief) >= n else np.zeros(n, bool)
-        hold = np.where(chief, np.minimum(hold, cfg.hold_chief), hold)
+        nomad = np.array([r is not None and bool(r.get("nomadic")) for r in self.records[:n]], bool)
+        if len(nomad) < n:
+            nomad = np.concatenate([nomad, np.zeros(n - len(nomad), bool)])
+        # Nomad confederations hold far more through their tribes and decimal army units.
+        hold = np.where(chief, np.minimum(hold, np.where(nomad, cfg.hold_nomad, cfg.hold_chief)), hold)
         overextension = 1 + self.people / hold
         # Written law and great monuments slow the loss; chiefs' authority fades fast.
         loss = cfg.cohesion_loss * (1 - cfg.law_cohesion * k["law"] - cfg.monument_cohesion * k["monuments"])
@@ -758,6 +763,24 @@ class States(System):
         pop = state.cells["population"]
         mode = state.cells["subsistence"]
         herders = np.bincount(own.ravel(), weights=np.where(mode == HERDING, pop, 0).ravel(), minlength=n)
+        # A people who live mostly by herding on horseback make a nomad power, however their
+        # state began (a chiefdom among the herders, a breakaway, a conquest); one whose people
+        # are now mostly farmers settles among them (the Khazars, the Bulgars on the Danube).
+        if cfg.nomad_share < 1:
+            riders = np.bincount(own.ravel(), weights=np.where((mode == HERDING) & self._horses(state), pop, 0).ravel(),
+                                 minlength=n)
+            people = np.bincount(own.ravel(), weights=pop.ravel(), minlength=n)
+            farmers = np.bincount(own.ravel(), weights=np.where(mode == FARMING, pop, 0).ravel(), minlength=n)
+            for sid in list(self.alive_ids()):
+                rec = self.records[sid]
+                if people[sid] <= 0:
+                    continue
+                if not rec.get("nomadic") and riders[sid] >= cfg.nomad_share * people[sid]:
+                    rec["nomadic"] = True
+                    self._rec_version += 1
+                elif (rec.get("nomadic") and self.surge_until[sid] <= year
+                      and farmers[sid] >= cfg.settle_share * people[sid]):
+                    self._settle(state, sid)
         for sid in self.alive_ids():
             rec = self.records[sid]
             if not rec.get("nomadic"):
@@ -773,7 +796,52 @@ class States(System):
                 continue
             if self.rng.random() < 1 - np.exp(-dt / cfg.surge_years_between):
                 self._surge(state, sid)
+        self._invasions(state)
         self._migrations(state)
+
+    def _invasions(self, state):
+        """Deep invasions: while a nomad power surges its riders strike far beyond the
+        everyday raids, along open land (the Huns into Pannonia and Gaul, the Avars, the
+        Magyars into Germany and Italy, the Mongols through Rus to Hungary in 1241). Where
+        they strike, farmers are killed or carried off and the land is left waste, the
+        survivors fled to the forest and hills; it comes back over generations. Strongest
+        near the steppe, fading with distance and in forest and hills; a kingdom's forts
+        and walls hold broken country better than open plain."""
+        cfg = state.config
+        waste = state.cells.get("waste")
+        if waste is None:
+            return
+        dt = self.every
+        if waste.any():
+            waste *= np.float32(0.5 ** (dt / cfg.invasion_recovery_years))
+        farming = state.tables.get("farming")
+        if cfg.invasion_toll <= 0 or farming is None or getattr(farming, "raid_open", None) is None:
+            return
+        year = state.year
+        surging = [s for s in self.alive_ids() if s < len(self.surge_until) and self.surge_until[s] > year]
+        if not surging:
+            return
+        own = state.cells["state"]
+        pop = state.cells["population"]
+        mode = state.cells["subsistence"]
+        key = (tuple(surging), year // 25)
+        if getattr(self, "_strike_key", None) != key:
+            self._strike_key = key
+            src = np.isin(own, surging).astype(np.float32)
+            p = farming._steppe_reach(state, src, cfg.invasion_reach_km) * farming.raid_open
+            records = state.tables["states"]
+            big = np.array([r is not None and r["kind"] in ("kingdom", "empire") for r in records], bool)
+            shield = cfg.raid_state_shield * (1 - 0.8 * farming.raid_open)
+            p = np.where(big[own], p * (1 - shield), p)
+            self._strike = np.where(np.isin(own, surging), 0, p).astype(np.float32)
+        hit = (mode == FARMING) & (pop > 0) & (self._strike > 0.02)
+        if not hit.any():
+            return
+        s = self._strike[hit]
+        lost = 1 - np.exp(-cfg.invasion_toll * dt * s)
+        self._deaths += float((pop[hit] * lost).sum())
+        pop[hit] *= (1 - lost).astype(pop.dtype)
+        waste[hit] = np.maximum(waste[hit], cfg.invasion_waste * s)
 
     def _surge(self, state, sid):
         """A nomad state unites the herders around it under one ruler and turns on the
@@ -1126,7 +1194,10 @@ class States(System):
         # chiefdom grows only by war, as paramount chiefdoms did (Carneiro).
         room = np.ones(n)
         chief = self.chief[:n] if len(self.chief) >= n else np.zeros(n, bool)
-        room[:len(chief)] = np.where(chief, np.clip(1 - self.people[:len(chief)] / cfg.hold_chief, 0, 1), 1.0)
+        span = np.array([cfg.hold_nomad if (s < len(self.records) and self.records[s] is not None
+                                            and self.records[s].get("nomadic")) else cfg.hold_chief
+                         for s in range(len(chief))])
+        room[:len(chief)] = np.where(chief, np.clip(1 - self.people[:len(chief)] / span, 0, 1), 1.0)
         _absorb_kernel(own.ravel(), pop.ravel(), self.local.ravel(), self.area.ravel(), self.worth.ravel(),
                        expanding, room, creep.ravel(), self.cell_count, cells_for(4, self.scale), nbr8,
                        resistance.ravel().astype(np.float64),
@@ -2363,6 +2434,7 @@ class States(System):
         self._distances(state)
         self._summary(state)
         self._secessions(state)
+        self._steppe_breakaways(state)
         self._collapses(state)
         self._fall_back(state)
         self._summary(state)
@@ -2421,7 +2493,8 @@ class States(System):
                 pass
             elif people >= cfg.kingdom_people and (
                     (centres[sid] >= cfg.kingdom_centres and rank[sid] >= cfg.kingdom_rank) if cfg.kingdom_tiers
-                    else (cap_size >= cfg.kingdom_capital_min or people >= 2 * cfg.kingdom_people)):
+                    else (cap_size >= cfg.kingdom_capital_min or people >= 2 * cfg.kingdom_people
+                          or rec.get("nomadic"))):     # a steppe realm needs no city
                 kind = "kingdom"
             elif kind in ("kingdom", "empire") and people >= cfg.kingdom_people / 2:
                 kind = "kingdom"
@@ -2694,6 +2767,71 @@ class States(System):
                                      f"{' and others' if len(born) > 4 else ''} go their own way.",
                             state_id=sid, successors=born)
             self._distances(state, only=sid)
+
+    def _steppe_breakaways(self, state):
+        """Herders on open steppe, ruled by a farming state from far off, break away as a
+        nomad confederation: farmers' armies could beat the riders but not hold the grass
+        (Kievan Rus never held the steppe; the Han and Tang ruled it only briefly, through
+        its own chiefs) until forts and guns (Russia and the Qing, after ~1700)."""
+        cfg = state.config
+        farming = state.tables.get("farming")
+        if cfg.steppe_breakaway_years <= 0 or farming is None or getattr(farming, "raid_open", None) is None:
+            return
+        from scipy.ndimage import uniform_filter
+        own = state.cells["state"]
+        mode = state.cells["subsistence"]
+        pop = state.cells["population"]
+        records = state.tables["states"]
+        nomadic = np.array([r is not None and bool(r.get("nomadic")) for r in records], bool)
+        grass = (mode == HERDING) & (farming.raid_open >= cfg.steppe_open) & (own > 0) & ~nomadic[own] & (pop > 0)
+        if not grass.any():
+            return
+        min_rebel = max(cells_for(cfg.min_rebel_cells, self.scale), cells_for(2, self.scale) + 1)
+        # Herders' country: within steppe_hold_km, herders hold most of the settled land (a
+        # farming state's river towns and forts dotted over the steppe don't make it theirs;
+        # counted by land, not heads: farmers live ten times as thick).
+        r = max(1, int(round(cfg.steppe_hold_km / state.world.grid.km_per_px)))
+        size = 2 * r + 1
+        herd = uniform_filter(((mode == HERDING) & (pop > 0)).astype(np.float32), size=size, mode=("nearest", "wrap"))
+        settled = uniform_filter((pop > 0).astype(np.float32), size=size, mode=("nearest", "wrap"))
+        far = grass & (herd >= cfg.steppe_herd_land * np.maximum(settled, 1e-6))
+        if not far.any():
+            return
+        flat_own, flat_far = own.ravel(), far.ravel()
+        a, b = self.edges
+        keep = flat_far[a] & flat_far[b] & (flat_own[a] == flat_own[b])
+        g = coo_matrix((np.ones(keep.sum()), (a[keep], b[keep])), shape=(self.n, self.n))
+        _, comp = connected_components(g, directed=False)
+        idx = np.flatnonzero(flat_far)
+        labels, inverse, counts = np.unique(comp[idx], return_inverse=True, return_counts=True)
+        chance = 1 - np.exp(-cfg.admin_years / cfg.steppe_breakaway_years)
+        cult = state.cells.get("culture")
+        fpop = pop.ravel()
+        for k in np.flatnonzero(counts >= min_rebel):
+            cells = idx[inverse == k]
+            sid = int(flat_own[cells[0]])
+            if (sid >= len(self.cell_count) or records[sid]["ended"] is not None
+                    or self.cell_count[sid] - len(cells) < 1):
+                continue
+            if self.rng.random() >= chance:
+                continue
+            capital = int(cells[np.argmax(fpop[cells])])
+            culture = int(np.argmax(np.bincount(cult.ravel()[cells], weights=fpop[cells]))) if cult is not None else None
+            new = self._found(state, capital, 0, culture=culture, parent=sid, cells=cells, cohesion=0.8)
+            if new is None:
+                return
+            rec = records[new]
+            rec["nomadic"] = True
+            if fpop[cells].sum() >= 2 * cfg.kingdom_people:
+                rec["kind"] = "kingdom"
+                self.retitle(state, new)
+                rec["kinds"] = [[state.year, "kingdom"]]
+            self._rec_version += 1
+            pair = (min(sid, new), max(sid, new))
+            self._set_truce(state, pair, cfg.truce_breakaway if cfg.truce_terms else cfg.truce_years)
+            if fpop[cells].sum() >= NOTABLE / 3:
+                state.event("state", f"The herders of the steppe around {rec['capital_name']} throw off the rule of the "
+                                     f"{records[sid]['title']} as the {rec['title']}.", state_id=new, parent=sid)
 
     def _secessions(self, state):
         """Distant provinces, above all of other peoples, break away from weak states."""

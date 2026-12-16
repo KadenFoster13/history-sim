@@ -40,7 +40,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from numba import njit, prange
-from worldgen import SPECIES
+from worldgen import BIOME_ID, SPECIES
 from worldgen.generator import distance_to
 
 from ..core.calendar import label
@@ -65,6 +65,7 @@ SEED_CROPS = ("temperate_grain", "cold_grain", "wet_grain", "tropical_grain", "s
               "millet")
 RAID_OPEN = {"Grassland": 1.0, "Scrubland": 0.4, "Desert": 0.4, "Savanna": 0.3, "Tundra": 0.3,
              "Salt flat": 0.4}
+RAID_OPEN_COVER = 0.25     # every other biome: forest, marsh and hills give cover
 
 TSETSE_SENSITIVE = {"cattle", "horse", "camel"}
 INDEPENDENT_KM = 1000      # a domestication this far from any farming counts as a new origin
@@ -500,7 +501,18 @@ class Farming(System):
         fish = getattr(world, "fish", None)
         self.fish = (np.zeros(land.shape, np.float32) if fish is None
                      else np.where(land, fish, 0).astype(np.float32))
-        self.raid_open = _by_biome(world.biome, RAID_OPEN, 0.25).astype(np.float32)
+        self.raid_open = _by_biome(world.biome, RAID_OPEN, RAID_OPEN_COVER).astype(np.float32)
+        # Forest-steppe (worldgen 1.19 open_land): temperate forest near the forest's rain line
+        # is a mosaic of oak woods and open grass, as open to riders as its grass share (the
+        # Alfold, where Avars, Magyars and Cumans settled; the Danubian plain under the
+        # Pechenegs and Tatars), not cover all through because it fell on the forest side of
+        # the line. Grassland stays wholly open: the steppe itself is no mosaic.
+        open_land = getattr(world, "open_land", None)
+        if open_land is not None:
+            temperate = np.isin(world.biome, [BIOME_ID["Grassland"], BIOME_ID["Temperate forest"]])
+            cover = RAID_OPEN_COVER
+            mosaic = cover + (RAID_OPEN["Grassland"] - cover) * np.clip(open_land, 0, 1)
+            self.raid_open = np.where(temperate, np.maximum(self.raid_open, mosaic), self.raid_open).astype(np.float32)
         # Mediterranean "grassland" (winter rain: Andalusia, the Maghreb, Anatolia's coasts)
         # is hill country of terraces, groves and walled towns, open to raiders like scrub,
         # not like the summer-rain steppe.
@@ -597,7 +609,6 @@ class Farming(System):
         self.health = (1 - cfg.malaria_burden * np.clip(malaria, 0, 1)).astype(np.float32)
         area = np.asarray(world.landmass_area)
         self._island_mask = (area[self.landmass] <= cfg.island_max_share) & (self.landmass > 0)
-        from worldgen import BIOME_ID
         # Rainforest, and the swamp forest of hot, very wet wetlands (most of the Amazon and
         # Congo basins on the map), which stone tools can't keep cleared either.
         swamp_forest = (world.biome == BIOME_ID["Wetland"]) & (world.temperature_c >= 20) & (world.precip_mm >= 1500)
@@ -789,7 +800,7 @@ class Farming(System):
                          *self._ceiling_inputs(state),
                          np.zeros(1, np.float32) if intensity is None
                          else np.ascontiguousarray(intensity * self._fields(state), np.float32).ravel(),
-                         intensity is not None, self._raided(state, self._cleared_arable(state)).ravel(),
+                         intensity is not None, self._wasted(state, self._raided(state, self._cleared_arable(state))).ravel(),
                          np.maximum(getattr(self, "_flood_now", self.flood),
                                     cfg.volcanic_yield * self.volcanic).astype(np.float32).ravel(),
                          self.grazing.ravel(), self.fish.ravel(),
@@ -876,26 +887,34 @@ class Farming(System):
             self._raid = (1 - cfg.raid_burden * pressure).astype(np.float32)
         return (arable * self._raid).astype(np.float32)
 
-    def _steppe_reach(self, state, near):
+    def _wasted(self, state, arable):
+        """Farmland left after invasions: the `waste` layer (states' deep invasions) lies fallow."""
+        waste = state.cells.get("waste")
+        if waste is None:
+            return arable
+        return (arable * (1 - waste)).astype(np.float32)
+
+    def _steppe_reach(self, state, near, reach_km=None):
         """Raid pressure carried on from where the herders ride, along open land: horsemen
         crossed the steppe for thousands of km (Huns, Avars, Magyars, Cumans and Mongols rode
         from the Kazakh and Mongolian steppe to the Pontic and the Pannonian plain), so the
         pressure fades with distance by e every steppe_reach_km x openness^2 (open grassland
         1500 km, scrub and desert ~240 km, forest ~90 km); the sea stops it."""
         cfg = state.config
-        if cfg.steppe_reach_km <= 0:
+        km = cfg.steppe_reach_km if reach_km is None else reach_km
+        if km <= 0:
             return near
         g = state.world.grid
         lat = np.asarray(g.lat, np.float32)
         if lat.ndim == 1:
             lat = lat[:, None]
-        reach = cfg.steppe_reach_km * self.raid_open ** 2 * ~state.world.ocean
+        reach = km * self.raid_open ** 2 * ~state.world.ocean
         ew = np.exp(-g.km_per_px * np.maximum(np.cos(np.radians(lat)), 0.05) / np.maximum(reach, 1e-3))
         ns = np.exp(-g.km_per_px / np.maximum(reach, 1e-3))
         ew = np.where(reach > 0, ew, 0).astype(np.float32)
         ns = np.where(reach > 0, ns, 0).astype(np.float32)
         p = near.copy()
-        steps = int(3 * cfg.steppe_reach_km / g.km_per_px) + 1
+        steps = int(3 * km / g.km_per_px) + 1
         for _ in range(steps):
             q = np.maximum(np.roll(p, 1, axis=1), np.roll(p, -1, axis=1)) * ew
             q = np.maximum(q, np.vstack([p[:1], p[:-1]]) * ns)

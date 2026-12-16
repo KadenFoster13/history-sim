@@ -209,8 +209,13 @@ TECHS = (
 # anyone first could (its prerequisites known where its needs are met). Then the more
 # people, the sooner. Set from Earth's gaps: copper ~5000 BCE to smelted iron ~1200;
 # towns to counting and the calendar ~3500 BCE; the first farmers to sails ~3500 BCE.
-LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copper": 300, "bronze": 1500,
-       "iron": 3500, "wheel": 3000, "riding": 200, "chariot": 400, "sailing": 5000, "roads": 700,
+# For the metals and the field methods (config tech_local_lag_groups, tech_local_keys) it is
+# years of experience instead (0.54): gained by practising the groundwork, a year a year
+# where enough people practise it, more slowly where few do, fading where nobody can.
+# Finding it by chance then takes a few centuries more: on Earth (twelve seeds) bronze
+# ~3300 BCE, iron ~1300 BCE, manuring ~1150 BCE, the heavy plough ~430 CE, rotation ~890 CE.
+LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copper": 300, "bronze": 600,
+       "iron": 3000, "wheel": 3000, "riding": 200, "chariot": 400, "sailing": 5000, "roads": 700,
        "counting": 2000, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
        "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 1000, "wool": 3000,
        "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300,

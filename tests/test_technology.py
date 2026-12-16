@@ -88,6 +88,71 @@ class TechnologyTests(unittest.TestCase):
         np.testing.assert_array_equal(a.state.cells["culture"], b.state.cells["culture"])
 
 
+class ExperienceTests(unittest.TestCase):
+    """0.54: metals and field methods wait on experience gained by practice, and come
+    sooner where they answer a need."""
+    @classmethod
+    def setUpClass(cls):
+        cls.sim = run(DEFAULT.copy(tech_years=1.0), years=300)
+
+    def test_experience_by_practice(self):
+        st = self.sim.state
+        system = st.tables["technology"]
+        self.assertIn(INDEX["iron"], system.xp)
+        self.assertIn(INDEX["heavy_plough"], system.xp)
+        self.assertNotIn(INDEX["writing"], system.xp)        # ideas keep the world clock
+        i = INDEX["iron"]
+        xp = system.xp[i]
+        peopled = st.cells["population"].ravel() > 0
+        xp[:] = 0
+        xp[~peopled] = 100.0
+        far = ~peopled & (np.arange(xp.size) % 7 == 0)        # some empty cells
+        tech = st.cells["tech"].ravel()
+        tech &= ~np.uint64(bit("iron"))
+        # Everyone may practise everything for this one step (no smiths yet by year 300).
+        system._allowed = lambda needs, known, bits: np.full(len(known), np.uint64(2 ** 64 - 1))
+        try:
+            system.step(st)
+        finally:
+            del system._allowed
+        dt = system.every
+        grown = xp[peopled]
+        self.assertTrue((grown > 0).all())                    # everyone with people practises
+        self.assertLessEqual(float(grown.max()), dt + 100.0)  # at most a year a year (+ shared)
+        # Unpeopled cells far from anyone fade toward nothing.
+        lone = far & (xp < 100.0)
+        self.assertTrue(lone.any())
+        self.assertTrue(np.allclose(xp[lone], 100.0 * 0.5 ** (dt / st.config.tech_practice_fade), rtol=1e-4))
+        # Too little experience: not found, however readily it would be.
+        self.assertFalse(((tech & np.uint64(bit("iron"))) != 0).any())
+
+    def test_need_weights(self):
+        st = self.sim.state
+        system = st.tables["technology"]
+        cfg = st.config
+        f = cfg.tech_need_floor
+        idx = np.flatnonzero(st.cells["population"].ravel() > 0)[:4]
+        where = np.arange(len(idx))
+        needs = {"herds": np.array([True, False, True, False]), "milkers": np.array([False, True, False, True])}
+        rot = system._need(st, TECHS[INDEX["rotation"]], needs, np.zeros(4, np.uint64), idx, where)
+        np.testing.assert_allclose(rot, [1, f, 1, f])
+        man = system._need(st, TECHS[INDEX["manuring"]], needs, np.zeros(4, np.uint64), idx, where)
+        np.testing.assert_allclose(man, [f, 1, f, 1])
+        heavy = np.asarray(st.tables["farming"].heavy, float).ravel()[idx]
+        hp = system._need(st, TECHS[INDEX["heavy_plough"]], needs, np.zeros(4, np.uint64), idx, where)
+        np.testing.assert_allclose(hp, f + (1 - f) * heavy)
+        # Iron: bronze users with no tin of their own want it most.
+        own = system.static["own_tin"]
+        saved = own[idx].copy()
+        try:
+            own[idx] = [True, False, True, False]
+            known = np.array([bit("bronze"), bit("bronze"), 0, 0], np.uint64)
+            iron = system._need(st, TECHS[INDEX["iron"]], needs, known, idx, where)
+            np.testing.assert_allclose(iron, [1, 1 + cfg.tech_iron_tin_need, 1, 1])
+        finally:
+            own[idx] = saved
+
+
 class FarmingAndTownTests(unittest.TestCase):
     """Phase 4 step 3: farming technology, places fed by what can be brought to them, and
     the ladder of smaller towns."""

@@ -137,8 +137,10 @@ class Technology(System):
         # or its people died out). Others (ideas: counting, writing, rule) mature once for
         # the world, from the first year anyone could find them.
         self.ready = {}
-        self.since = {i: np.full(world.ocean.size, np.inf, np.float32) for i, t in enumerate(TECHS)
-                      if t.lag > 0 and t.group in cfg.tech_local_lag_groups}
+        # Experience (0.54): per such technology, years of practice of its groundwork in each
+        # place, gained faster where more people practise it nearby and fading where nobody can.
+        self.xp = {i: np.zeros(world.ocean.size, np.float32) for i, t in enumerate(TECHS)
+                   if t.lag > 0 and (t.group in cfg.tech_local_lag_groups or t.key in cfg.tech_local_keys)}
         self.kpp = world.grid.km_per_px
         self.row_lat = np.asarray(world.grid.lat)[:, 0]
         h, w = world.ocean.shape
@@ -190,6 +192,7 @@ class Technology(System):
             "hills": land & (world.slope_m_per_km > 8),
             "copper_near": self._near(world.copper > 0.15, cfg.copper_reach_km),
             "tin_near": self._near(world.tin > 0.02, cfg.tin_reach_km),
+            "own_tin": self._near(world.tin > 0.02, cfg.tech_own_tin_km),
             "iron_near": self._near(world.iron > cfg.iron_ore_min, cfg.iron_reach_km),
             "precious_near": self._near((world.gold > 0.1) | (world.silver > 0.1), cfg.precious_reach_km),
             "irrigable_near": self._near(land & (getattr(world, "irrigable", np.zeros_like(land, float)) > 0.3),
@@ -262,7 +265,7 @@ class Technology(System):
                  "herds": cattle | horse, "cattle": cattle, "horse": horse, "towns": towns,
                  "state": in_state, "kingdom": kingdom, "milkers": cattle | sheep, "sheep": sheep,
                  "pulses": ((tamed & np.uint32(self.pulse_bit)) != 0) & ((tamed & np.uint32(self.grain_bits)) != 0)}
-        needs.update({k: v[idx] for k, v in self.static.items()})
+        needs.update({k: v[idx] for k, v in self.static.items() if k in NEEDS})
         if self.rice is not None:            # paddies are canal works (see tech.py)
             rice = farming & ((tamed & np.uint32(1 << self.rice)) != 0)
             needs["dry_irrigable_near"] = needs["dry_irrigable_near"] | (rice & needs["irrigable_near"])
@@ -272,6 +275,27 @@ class Technology(System):
             for k, v in trade.goods.items():
                 needs[k] = needs[k] | v[idx]
         return needs
+
+    def _need(self, state, t, needs, known, idx, where):
+        """How strongly the places `where` (into idx) want technology `t`, x its chance there:
+        the heavy plough where farmers work heavy, wet soil; manuring and rotation where they
+        keep livestock; iron where bronze users have no tin of their own (it came from afar,
+        and when the trade broke - the Bronze Age collapse - smiths turned to iron)."""
+        cfg = state.config
+        f = cfg.tech_need_floor
+        if t.key == "heavy_plough":
+            farming = state.tables.get("farming")
+            if farming is None or getattr(farming, "heavy", None) is None:
+                return 1.0
+            return f + (1 - f) * np.asarray(farming.heavy, np.float64).ravel()[idx[where]]
+        if t.key == "rotation":
+            return f + (1 - f) * needs["herds"][where]
+        if t.key == "manuring":
+            return f + (1 - f) * needs["milkers"][where]
+        if t.key == "iron":
+            bronze = (known[where] & np.uint64(1 << INDEX["bronze"])) != 0
+            return 1 + cfg.tech_iron_tin_need * (bronze & ~self.static["own_tin"][idx[where]])
+        return 1.0
 
     def _allowed(self, needs, known, bits):
         """Bit mask per cell of the technologies whose needs (`bits`: need_bits, find_bits or
@@ -378,29 +402,37 @@ class Technology(System):
         pressed = crowded * float(self.scale) ** 2
         usable = self._allowed(needs, known, self.find_bits)
         reach = max(1, int(round(cfg.tech_independent_km / self.kpp)))
-        dead = pop <= 0
-        from scipy.ndimage import minimum_filter
         share = 2 * max(1, int(round(cfg.tech_contact_km / self.kpp))) + 1
+        fade = 0.5 ** (dt / cfg.tech_practice_fade)
         for i, t in enumerate(TECHS):
             b = np.uint64(1 << i)
-            since = self.since.get(i)
-            if since is not None:
-                since[dead] = np.inf
-                able = idx[(usable & b) != 0]
-                if len(able):
-                    # Methods mature among those in touch: a place that can take them up
-                    # starts from the clock of any such place within tech_contact_km.
-                    near = minimum_filter(since.reshape(state.shape), size=share,
-                                          mode=("nearest", "wrap")).ravel()
-                    since[able] = np.minimum(np.minimum(since[able], near[able]), state.year)
+            xp = self.xp.get(i)
+            if xp is not None:
+                # Experience grows by practice: smiths smelting copper for centuries before
+                # anyone made bronze, ploughmen on the clays before the mouldboard. The more
+                # people practise the groundwork within tech_contact_km, the faster (a busy
+                # hub of smiths a year a year); those in touch share the best of it; where
+                # nobody can practise it any more (collapse, people gone) it fades.
+                a = np.zeros(self.n, bool)
+                a[idx[(usable & b) != 0]] = True
+                if a.any():
+                    r = max(1, int(round(cfg.tech_contact_km / self.kpp)))
+                    people = _box(np.where(a, pop, 0).reshape(state.shape).astype(np.float64), r, np.add).ravel()
+                    rate = np.minimum(people[a] / cfg.tech_practice_people, 1.0) ** cfg.tech_practice_power
+                    near = maximum_filter(xp.reshape(state.shape), size=share, mode=("nearest", "wrap")).ravel()
+                    grown = np.maximum(xp[a], near[a]) + rate * dt
+                    xp *= fade
+                    xp[a] = grown
+                else:
+                    xp *= fade
             where = np.flatnonzero(usable & ~known & b)
             if not len(where):
                 continue
             # Its methods must mature first, in each place: nobody finds it until `lag` years
             # after they first could there (smiths worked copper for millennia before anyone
             # smelted iron; the Americas' smiths, with no one to learn from, never got there).
-            if since is not None:
-                where = where[state.year - since[idx[where]] >= t.lag]
+            if xp is not None:
+                where = where[xp[idx[where]] >= t.lag]
                 if not len(where):
                     continue
             elif state.year - self.ready.setdefault(t.key, state.year) < t.lag:
@@ -416,12 +448,13 @@ class Technology(System):
                 if not len(where):
                     continue
             if t.group == "farming" and t.key != "pottery":     # pottery: foragers made it too
-                weight = pressed[where]
+                weight = pressed[where] * self._need(state, t, needs, known, idx, where)
                 if not weight.any():
                     continue
                 hazard = float(weight.sum()) * cfg.tech_pressure_rate / t.rarity     # per year
             else:
-                weight = base[where] * np.maximum(contact[where], 1e-9) ** t.crowd
+                weight = (base[where] * np.maximum(contact[where], 1e-9) ** t.crowd
+                          * self._need(state, t, needs, known, idx, where))
                 hazard = float(weight.sum()) / (t.rarity * cfg.tech_years)      # per year
             if rng.random() >= 1 - np.exp(-hazard * dt):
                 continue

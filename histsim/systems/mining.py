@@ -158,6 +158,8 @@ class Mining(System):
             for r in rs:
                 mask |= (self.rich[r] > 0) & ((found & np.uint8(1 << BIT[r])) != 0)
             tech.static[need] = tech._near(mask, reach[need]).ravel()
+            if need == "tin_near":         # tin of their own (systems/technology.py: iron's need)
+                tech.static["own_tin"] = tech._near(mask, cfg.tech_own_tin_km).ravel()
 
     def _tell(self, state, new):
         records = state.tables.get("states") or [None]

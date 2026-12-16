@@ -321,6 +321,13 @@ class SimConfig:
     surge_military: float = 2.0         #   its riders fighting this many times their numbers,
     surge_aggression: float = 1.5       #   and warlike; bordering nomad states submit to it
     settle_share: float = 0.6           # after a surge, a nomad state this much farmers takes up their culture
+    nomad_share: float = 0.5            # a state whose people are this much mounted herders is a nomad power, however
+                                        #   it began (0.52)
+    steppe_open: float = 0.6            # open land (farming's raid_open) a farming state cannot hold far from its fields:
+    steppe_hold_km: float = 300.0       #   its herders there more than this from its farmland break away (Kievan Rus
+    steppe_herd_land: float = 0.5       #   (herders' country: herding at least this share of the settled land within that reach)
+    steppe_breakaway_years: float = 100.0  #   never held the steppe; Han and Tang only briefly), about once in this
+                                        #   many years each, as a nomad confederation (0.52)
     great_migration_rate: float = 0.03  # yearly chance stressed herders in a great drought migrate en masse,
     migration_min_people: float = 1e5   #   if this many herders there exceed what their land feeds;
     migration_share: float = 0.3        #   this share of that people moves,
@@ -378,6 +385,14 @@ class SimConfig:
     granary_bureaucracy: float = 0.25   # ... and this where they have officials (state granaries)
     hold_base: float = 800_000.0        # people a state holds before its size wears it down (x2 cohesion loss there),
     hold_chief: float = 100_000.0       # ... a chiefdom at most this many (a chief's span of control)
+    invasion_reach_km: float = 1500.0   # a surging nomad power's riders strike along open land from its realm, fading by e
+                                        #   this far x openness^2 (forest ~90 km, the Hungarian plain and Ukraine's
+                                        #   forest-steppe reached through the gaps; 0.52)
+    invasion_toll: float = 0.006        #   farmers killed or carried off a year where they strike fully,
+    invasion_waste: float = 0.7         #   farmland left waste at most (the survivors fled or hid),
+    invasion_recovery_years: float = 100.0  #   coming back to the plough with this half-life
+    hold_nomad: float = 1_000_000.0     # ... a nomad confederation, through its tribes and decimal army units, this many
+                                        #   (the Xiongnu, the Turks, the Mongols: ~1M people without a city; 0.52)
     hold_writing: float = 2.5           #   x these for each step of the ladder of rule its rulers know
     hold_bureaucracy: float = 3.0
     hold_law: float = 1.3
@@ -678,6 +693,16 @@ class SimConfig:
     tech_pressure_rate: float = 0.0005  #   each such community (800-px cell) this yearly chance / rarity
     tech_town_boost: float = 3.0        # people near towns find things this much more readily (+)
     tech_local_lag_groups: tuple = ("metals",)  # these mature (tech.LAG) in each place, the clock shared within tech_contact_km
+    tech_local_keys: tuple = ("plough", "manuring", "heavy_plough", "rotation")  # ... and these field methods
+    tech_practice_people: float = 300_000.0  # ... by practice: a place gains a year of experience a year with this many
+                                        #   people practising the groundwork within tech_contact_km, fewer more slowly
+    tech_practice_power: float = 0.5    #   (rate = (people / tech_practice_people) ** this, at most 1); LAG is the
+                                        #   experience needed
+    tech_practice_fade: float = 300.0   # ... experience halves in this many years where nobody can practise it
+    tech_need_floor: float = 0.2        # field methods found where they answer a need (heavy soil for the heavy plough,
+                                        #   livestock for manuring and rotation): this share of the chance elsewhere
+    tech_iron_tin_need: float = 2.0     # iron found this much more (+) readily by bronze users with no tin of their own
+    tech_own_tin_km: float = 300.0      #   (no tin ore within this distance: theirs came by trade)
     tech_independent_km: float = 1500.0 # a find this far from anyone who knows it is a new invention,
                                         #   or nearer if no chain of places able to use it links them (gaps under tech_contact_km)
     tech_block_years: int = 50          # ... which links are worked out every this many years
