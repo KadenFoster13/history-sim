@@ -274,6 +274,8 @@ class Technology(System):
         if trade is not None:                      # ores and metals that come by trade
             for k, v in trade.goods.items():
                 needs[k] = needs[k] | v[idx]
+            for k, v in getattr(trade, "relay", {}).items():    # and hand to hand (0.55)
+                needs[k] = needs[k] | v[idx]
         return needs
 
     def _need(self, state, t, needs, known, idx, where):

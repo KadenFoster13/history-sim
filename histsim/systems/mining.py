@@ -97,6 +97,11 @@ class Mining(System):
                 from scipy.ndimage import maximum_filter
                 k = max(1, int(round(cfg.mine_prospect_km / state.world.grid.km_per_px)))
                 sought[key] = maximum_filter(craft(key), size=2 * k + 1, mode=("nearest", "wrap"))
+                # Along the relay corridors, traders and gold panners find ore too (the tin of
+                # the Zeravshan in the gravels beside the gold, on the lapis road; 0.55).
+                corridor = getattr(state.tables.get("trade"), "corridor", None)
+                if corridor is not None and corridor.size == pop.size:
+                    sought[key] = sought[key] | corridor.reshape(pop.shape)
             return sought[key]
 
         new = []

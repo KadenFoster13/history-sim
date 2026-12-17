@@ -49,7 +49,7 @@ from .population import FARMING, HERDING, TRAVEL, _by_biome
 GOODS = ("copper_near", "tin_near", "precious_near")
 # Traded goods: (value per weight, how fast trade in it falls off with distance).
 TRADE_GOODS = {"spices": (10, 0.8), "silk": (10, 0.8), "precious": (10, 0.8), "incense": (8, 0.8),
-               "ivory": (6, 1.3), "furs": (5, 1.3), "amber": (5, 1.3), "horses": (3, 1.3),
+               "ivory": (6, 1.3), "furs": (5, 1.3), "amber": (5, 1.3), "stones": (8, 0.8), "horses": (3, 1.3),
                "crafts": (3, 1.3), "salt": (2, 1.8), "grain": (1, 2.5)}
 
 
@@ -119,6 +119,9 @@ class Trade(System):
         self.offer = np.zeros(self.n, np.uint64)        # knowledge arriving by trade, per cell
         self.offer_weight = np.zeros(self.n, np.float32)
         self.goods = {g: np.zeros(self.n, bool) for g in GOODS}    # goods arriving by trade
+        self.relay = {}                                  # ... and hand to hand (copper, tin)
+        self.corridor = np.zeros(self.n, bool)           # the roads stones take to towns
+        state.add_layer("relay", np.uint8, record="snapshot")
         state.tables["trade"] = self
         self.links = []
         self.towns = np.zeros(0, np.int64)
@@ -127,6 +130,7 @@ class Trade(System):
     # ------------------------------------------------------------------ step
     def step(self, state):
         cfg = state.config
+        self._relay(state)
         size = state.cells.get("settlement")
         if size is None:
             return
@@ -220,6 +224,73 @@ class Trade(System):
         self.links = [(int(towns[a]), int(towns[b]), float(v)) for a, b, v in zip(link_a, link_b, volume)]
         self.towns = towns                       # the trading towns when routes were last worked out
         self._stats(state, nl, float(volume.sum()), longest)
+
+    def _relay(self, state):
+        """Relay trade: dear, light goods passed hand to hand across peopled land, below the
+        towns' routes. Prestige stones and amber go up to relay_stone_km to the towns that want
+        them; the paths they take are the corridors (the lapis road from Badakhshan). Copper and
+        tin from found deposits go relay_metal_km hand to hand, farther along the corridors (the
+        same hands: tin went west with the lapis). Empty country costs relay_empty times more,
+        so a corridor breaks when the people along it go."""
+        cfg, world = state.config, self.world
+        from .geo import cell_area_km2
+        if not hasattr(self, "_area"):
+            self._area = cell_area_km2(world)
+        pop = state.cells["population"].ravel()
+        land = self.land.ravel()
+        peopled = land & (pop / np.maximum(np.asarray(self._area, np.float64).ravel(), 1e-6) >= cfg.relay_density)
+        cost = np.where(peopled, 1.0, cfg.relay_empty) * self.base.ravel()
+        if not hasattr(self, "_land_edge"):
+            self._land_edge = land[self.ea] & land[self.eb]
+        ea, eb, km = self.ea[self._land_edge], self.eb[self._land_edge], self.ekm[self._land_edge]
+
+        def graph(c):
+            wt = km * 0.5 * (c[ea] + c[eb])
+            return coo_matrix((np.concatenate([wt, wt]), (np.concatenate([ea, eb]), np.concatenate([eb, ea]))),
+                              shape=(self.n, self.n)).tocsr()
+
+        value = np.zeros(self.n, np.float32)
+        for g in ("stones", "amber"):
+            layer = getattr(world, g, None)
+            if layer is not None:
+                value = np.maximum(value, np.asarray(layer, np.float32).ravel())
+        # Each source (a connected patch of stone country) sends its own: lapis was wanted in
+        # Mesopotamia though Anatolia's obsidian lay nearer.
+        if not hasattr(self, "_stone_patch"):
+            from scipy.ndimage import label
+            lab, _ = label((value >= cfg.relay_source).reshape(state.shape) & self.land,
+                           structure=np.ones((3, 3), int))
+            self._stone_patch = lab.ravel()
+        patch = self._stone_patch
+        corridor = np.zeros(self.n, bool)
+        size = state.cells.get("settlement")
+        worked = np.unique(patch[(patch > 0) & (pop > 0)])
+        if len(worked) and size is not None:
+            g = graph(cost)
+            town = (size.ravel() >= cfg.trade_town_min) & land
+            for k in worked:
+                src = np.flatnonzero((patch == k) & (pop > 0))
+                dist, pred, _ = dijkstra(g, directed=False, indices=src, min_only=True,
+                                         return_predecessors=True, limit=cfg.relay_stone_km)
+                ends = np.flatnonzero(town & np.isfinite(dist))
+                if len(ends):
+                    road = np.zeros(self.n, bool)          # this source's own roads, traced in full
+                    _trace(pred.astype(np.int64), ends.astype(np.int64), road)
+                    corridor |= road
+        self.corridor = corridor
+        state.cells["relay"][:] = corridor.reshape(state.shape)
+        relay = {}
+        mining = state.tables.get("mining")
+        if mining is not None and "found" in state.cells:
+            from .mining import BIT
+            found = state.cells["found"].ravel()
+            gm = graph(cost * np.where(corridor, cfg.relay_corridor, 1.0))
+            for need, r in (("copper_near", "copper"), ("tin_near", "tin")):
+                src = np.flatnonzero((mining.rich[r].ravel() > 0) & ((found & np.uint8(1 << BIT[r])) != 0))
+                if len(src):
+                    d = dijkstra(gm, directed=False, indices=src, min_only=True, limit=cfg.relay_metal_km)
+                    relay[need] = np.isfinite(d) & (pop > 0)
+        self.relay = relay
 
     def _costs(self, state, tech):
         """Travel cost per cell (x km) with what each place knows."""
@@ -326,7 +397,7 @@ class Trade(System):
         pop = state.cells["population"]
         work = np.clip(pop / np.maximum(self._area * cfg.goods_density, 1e-6), 0, 1) * self.scale ** 2
         out = {}
-        for g in ("spices", "incense", "ivory", "furs", "amber", "salt"):
+        for g in ("spices", "incense", "ivory", "furs", "amber", "stones", "salt"):
             layer = getattr(world, g, None)
             if layer is not None:
                 out[g] = layer * work
@@ -468,6 +539,16 @@ def _accumulate(pred, flow, link_id, order, nl):
                 volume[l] += acc[j]
             acc[p] += acc[j]
     return volume
+
+
+@njit(cache=True)
+def _trace(pred, ends, out):
+    """Mark the path from each end back to its source along `pred`."""
+    for e in ends:
+        c = e
+        while c >= 0 and not out[c]:
+            out[c] = True
+            c = pred[c]
 
 
 @njit(cache=True)

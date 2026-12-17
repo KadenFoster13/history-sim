@@ -211,6 +211,69 @@ class FarmingAndTownTests(unittest.TestCase):
         self.assertGreaterEqual(st.stats["cities"], st.stats["cities_100k"])
 
 
+class RelayTests(unittest.TestCase):
+    """0.55: prestige stones go hand to hand to towns; the paths are corridors, which carry tin
+    farther, and which break when the people along them go."""
+    @classmethod
+    def setUpClass(cls):
+        cls.sim = run(years=300)
+
+    def _line(self):
+        land = ~WORLD.ocean & ~WORLD.lake
+        h, w = land.shape
+        for r in range(h // 4, 3 * h // 4):
+            n = 0
+            for c in range(w - 1):
+                n = n + 1 if land[r, c] else 0
+                if n >= 14:
+                    return r, c - 13, c
+        self.skipTest("no long row of land")
+
+    def test_corridor_carries_tin(self):
+        from dataclasses import replace
+        from histsim.systems.geo import cell_area_km2
+        from histsim.systems.mining import BIT
+        st = self.sim.state
+        trade, mining = st.tables["trade"], st.tables["mining"]
+        r, c0, c1 = self._line()
+        pop, size, found = st.cells["population"], st.cells["settlement"], st.cells["found"]
+        saved = (pop.copy(), size.copy(), found.copy(), WORLD.stones.copy(), mining.rich["tin"].copy(), st.config)
+        try:
+            pop[:] = 0
+            size[:] = 0
+            area = np.asarray(cell_area_km2(WORLD), float)
+            pop[r, c0:c1 + 1] = 5 * area[r, c0:c1 + 1]            # a line of villages
+            WORLD.stones[:] = 0
+            WORLD.stones[r, c0] = 1.0                                # stones at one end
+            size[r, c1] = 5000.0                                     # a town at the other
+            mining.rich["tin"][:] = 0
+            mining.rich["tin"][r, c0] = 0.5                          # found tin beside the stones
+            found[r, c0] |= np.uint8(1 << BIT["tin"])
+            base = trade.base[r]
+            kpp = WORLD.grid.km_per_px * np.cos(np.radians(WORLD.grid.lat[r, 0]))
+            line = float(sum(kpp * 0.5 * (base[c] + base[c + 1]) for c in range(c0, c1)))
+            trade.__dict__.pop("_stone_patch", None)
+            st.config = replace(saved[5], relay_stone_km=2 * line, relay_metal_km=0.6 * line, relay_corridor=0.25)
+            trade._relay(st)
+            road = trade.corridor.reshape(st.shape)
+            self.assertTrue(road[r, c0:c1 + 1].all())                # the road runs along the villages
+            self.assertEqual(int(road.sum()), c1 - c0 + 1)
+            self.assertTrue(trade.relay["tin_near"].reshape(st.shape)[r, c1])     # tin reaches the town
+            st.config = replace(st.config, relay_corridor=1.0)
+            trade._relay(st)
+            self.assertFalse(trade.relay["tin_near"].reshape(st.shape)[r, c1])    # not without the road
+            mid = (c0 + c1) // 2
+            pop[r, mid - 1:mid + 2] = 0                                # the people in the middle go
+            trade._relay(st)
+            self.assertFalse(trade.corridor.any())                     # and the road breaks
+        finally:
+            pop[:], size[:], found[:] = saved[0], saved[1], saved[2]
+            WORLD.stones[:] = saved[3]
+            mining.rich["tin"][:] = saved[4]
+            st.config = saved[5]
+            trade.__dict__.pop("_stone_patch", None)
+
+
 class TradeTests(unittest.TestCase):
     """Phase 4 step 4: routes between towns, goods and knowledge along them."""
 

@@ -716,7 +716,7 @@ class States(System):
             from .trade import TRADE_GOODS
             world = state.world
             g = np.zeros(pop.shape, np.float32)
-            for name in ("spices", "incense", "ivory", "furs", "amber", "salt"):
+            for name in ("spices", "incense", "ivory", "furs", "amber", "stones", "salt"):
                 layer = getattr(world, name, None)
                 if layer is not None:
                     g = np.maximum(g, layer * TRADE_GOODS[name][0] / 10)

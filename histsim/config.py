@@ -668,6 +668,14 @@ class SimConfig:
     grain_city: float = 40_000.0        # only cities this big buy grain from afar
     merchant_reach: float = 3_000.0     # merchants fetch dear goods from this far (km x travel cost) from a town
     merchant_value: float = 5.0         # ... goods worth at least this per weight (spices, silk, incense, ivory, furs, amber, gold)
+    # Relay trade (0.55): dear, light goods passed hand to hand between villages and herders
+    # long before towns traded (lapis from Badakhshan in Mesopotamia ~4000 BCE, amber in Mycenae).
+    relay_density: float = 0.3          # people per km2 for a place to pass goods on (farmers or herders)
+    relay_empty: float = 8.0            # emptier country costs this much more to cross
+    relay_source: float = 0.3           # stones or amber this rich, where people live, are sent out
+    relay_stone_km: float = 5_000.0     # ... as far as this (km x travel cost) to towns: the roads they take
+    relay_metal_km: float = 1_000.0     # copper and tin go this far hand to hand on their own,
+    relay_corridor: float = 0.25        # ... along the stones' roads at this x the cost (the same hands)
     open_sea_km: float = 800.0          # seagoing ships cross open water up to this far from land
     open_sea_cost: float = 0.6          # ... at this cost per km (sailing along a coast: sea_cost_sail)
     closed_sea_cost: float = 1e6        # open water for peoples without seagoing ships (impassable)
@@ -718,7 +726,7 @@ class SimConfig:
     tech_loss_half_life: float = 150.0  # knowledge whose keepers are gone halves in this many years
     tech_town_km: float = 150.0         # "towns" need: a town within this distance
     copper_reach_km: float = 500.0      # ore within reach (before trade carries it further)
-    tin_reach_km: float = 2000.0
+    tin_reach_km: float = 500.0         # (2000 before 0.55: relay trade carries it farther)
     iron_reach_km: float = 500.0        # iron is first smelted within this distance of ore
     iron_ore_min: float = 0.15          # ... at least this rich (then anywhere: see tech.py)
     # Mining (systems/mining.py): deposits found, worked and worked out
