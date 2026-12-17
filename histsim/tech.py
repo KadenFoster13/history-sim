@@ -91,10 +91,12 @@ TECHS = (
       needs=("farming",), finds=("settled",), rarity=12, crowd=0.5, earth=-1000,
       effect="rain-fed ceiling up again"),
     # ---- metals
-    T("copper", "copper working", "learn to work copper", "metals", needs=("farming", "copper_near"),
-      keeps=("farming",), rarity=3, crowd=0.3, earth=-5000, effect="small war and tool bonus"),
+    # Herders mined and smelted too (Sinai, the Iranian highlands, the Zeravshan, the steppe:
+    # Maikop, Sintashta), and carried the craft across country no farmer held (0.56).
+    T("copper", "copper working", "learn to work copper", "metals", needs=("tillers_or_herders", "copper_near"),
+      keeps=("tillers_or_herders",), rarity=3, crowd=0.3, earth=-5000, effect="small war and tool bonus"),
     T("bronze", "bronze", "learn to smelt bronze", "metals", ("copper",),
-      needs=("farming", "copper_near", "tin_near"), finds=("towns",), rarity=4, crowd=0.8, earth=-3300,
+      needs=("tillers_or_herders", "copper_near", "tin_near"), finds=("towns",), rarity=4, crowd=0.8, earth=-3300,
       effect="war bonus; drives the tin trade"),
     T("iron", "iron working", "learn to smelt iron", "metals", needs=("people",),
       finds=("farming", "towns", "smiths", "iron_near"), rarity=60, crowd=1.0, earth=-1200, effect="cheap metal: war, ploughs, clearing"),
