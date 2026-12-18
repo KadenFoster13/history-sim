@@ -623,6 +623,10 @@ class Farming(System):
         # as far as they flood.
         self._forest = np.isin(world.biome, [BIOME_ID["Temperate forest"], BIOME_ID["Boreal forest"]])
         self._forest_open = np.maximum(cfg.forest_open, np.clip(self.flood / 0.4, 0, 1)).astype(np.float32)
+        wr = getattr(world, "winter_rain", None)
+        if wr is not None and cfg.forest_open_dry > cfg.forest_open:
+            dry = np.clip((wr - cfg.forest_dry_from) / max(cfg.forest_dry_full - cfg.forest_dry_from, 1e-6), 0, 1)
+            self._forest_open = np.maximum(self._forest_open, cfg.forest_open_dry * dry).astype(np.float32)
         self.km_per_px = world.grid.km_per_px
         self.dpp = world.grid.dpp
         self.cos_lat = np.maximum(np.cos(np.radians(world.grid.lat[:, 0])), 0.05)
@@ -953,12 +957,20 @@ class Farming(System):
         c = state.cells["cleared"]
         pop = state.cells["population"]
         farmed = self._forest & (state.cells["subsistence"] == FARMING) & (pop > 0)
-        rate = cfg.forest_clear_rate * pop / self.area
-        if "tech" in state.cells and cfg.forest_clear_iron != 1:
-            rate = np.where(self.knows(state, "iron"), rate * cfg.forest_clear_iron, rate)
-        grown = 1 - (1 - c) * np.exp(-rate * dt)
+        dens = pop / self.area
+        rate = cfg.forest_clear_rate * dens
+        work = np.full(c.shape, cfg.forest_work_hoe, np.float32)
+        if "tech" in state.cells:
+            if cfg.forest_clear_iron != 1:
+                rate = np.where(self.knows(state, "iron"), rate * cfg.forest_clear_iron, rate)
+            work = np.where(self.knows(state, "plough"), cfg.forest_work_plough, work)
+            work = np.where(self.knows(state, "heavy_plough"), cfg.forest_work_heavy, work)
+        # Cleared only as far as the people need: what they work, beyond the open glades.
+        need = np.minimum(self._forest_open + dens * work, 1.0)
+        grown = np.minimum(1 - (1 - c) * np.exp(-rate * dt), np.maximum(c, need))
         back = self._forest_open + (c - self._forest_open) * 0.5 ** (dt / cfg.forest_regrow_years)
-        c[:] = np.where(farmed, grown, np.where(self._forest, np.minimum(c, back), c))
+        idle = np.maximum(back, np.minimum(c, need))          # fields beyond the need go back to scrub
+        c[:] = np.where(farmed, np.where(c > need, idle, grown), np.where(self._forest, np.minimum(c, back), c))
 
     def _cleared_arable(self, state):
         """Farmland share people can keep in crops: in rainforest, felling and keeping back

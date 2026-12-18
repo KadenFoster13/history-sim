@@ -36,6 +36,7 @@ class Disease(System):
         state.saved_tables.add("epidemics")
         state.stats["epidemic_deaths_per_year"] = 0.0
         state.stats["epidemics_active"] = 0
+        self.plagues = []     # plagues that took root: their land, deadliness, next wave
 
     # ----------------------------------------------------------------- step
     def step(self, state):
@@ -54,11 +55,54 @@ class Disease(System):
             for _ in range(min(int(n), cfg.epidemics_max_per_step)):
                 deaths += self._outbreak(state, rng, towns)
                 outbreaks += 1
+            deaths += self._waves(state, rng, towns)
         state.stats["epidemic_deaths_per_year"] = deaths / dt
         state.stats["epidemics_active"] = outbreaks
 
     # ------------------------------------------------------------ outbreak
-    def _outbreak(self, state, rng, towns):
+    def _land_busy(self, state, towns, land):
+        """Townspeople and trade (route volume touching its towns) in a plague's land."""
+        flat = towns.ravel()
+        tw = flat[land]
+        people = float(tw[tw >= state.config.town_min].sum())
+        trade = state.tables.get("trade")
+        volume = 0.0
+        if trade is not None:
+            inland = np.zeros(flat.size, bool)
+            inland[land] = True
+            for a, b, v in trade.links:
+                if inland[a] or inland[b]:
+                    volume += float(v)
+        return people, volume
+
+    def _waves(self, state, rng, towns):
+        """Plagues that took root come back as the rats breed back, from a town in their
+        land, until they die out: more likely the more its towns and trade have shrunk."""
+        cfg = state.config
+        deaths, keep = 0.0, []
+        for p in self.plagues:
+            if state.year < p["next"]:
+                keep.append(p)
+                continue
+            people, volume = self._land_busy(state, towns, p["land"])
+            ratio = people / p["people"] if p["people"] > 0 else 0.0
+            if p["trade"] > 0:
+                ratio = 0.5 * ratio + 0.5 * volume / p["trade"]
+            end = cfg.plague_end + cfg.plague_town_end * max(0.0, 1 - min(ratio, 1.0))
+            flat = towns.ravel()
+            seats = p["land"][flat[p["land"]] >= cfg.town_min]
+            if not len(seats) or rng.random() < end:
+                continue
+            start = int(seats[rng.choice(len(seats), p=flat[seats] / flat[seats].sum())])
+            p["waves"] += 1
+            deaths += self._outbreak(state, rng, towns, start=start,
+                                     deadly=p["deadly"] * cfg.plague_wave_deadliness, plague=p)
+            p["next"] = state.year + rng.uniform(cfg.plague_wave_min, cfg.plague_wave_max)
+            keep.append(p)
+        self.plagues = keep
+        return deaths
+
+    def _outbreak(self, state, rng, towns, start=None, deadly=None, plague=None):
         cfg, world = state.config, state.world
         pop = state.cells["population"]
         imm = state.cells["immunity"]
@@ -66,10 +110,12 @@ class Disease(System):
         big = np.flatnonzero(flat_towns >= cfg.town_min)
         if not len(big):
             return 0.0
-        start = int(big[rng.choice(len(big), p=flat_towns[big] / flat_towns[big].sum())])
+        if start is None:
+            start = int(big[rng.choice(len(big), p=flat_towns[big] / flat_towns[big].sum())])
         # Deadliness: a heavy tail (Pareto), most mild, a rare one devastating.
-        deadly = min(cfg.epidemic_deadliness_min * float(rng.random()) ** (-1 / cfg.epidemic_deadliness_tail),
-                     cfg.epidemic_deadliness_max)
+        if deadly is None:
+            deadly = min(cfg.epidemic_deadliness_min * float(rng.random()) ** (-1 / cfg.epidemic_deadliness_tail),
+                         cfg.epidemic_deadliness_max)
         density = pop.ravel() / self.area.ravel()
         # How readily it passes into a cell: from 0 among scattered people to 1 where they
         # are packed at `epidemic_density` per km2 or more.
@@ -105,14 +151,20 @@ class Disease(System):
         p = pop.ravel()
         im = imm.ravel()
         crowd = 0.5 + 0.5 * catch[cells]                 # packed places suffer more
-        killed = p[cells] * deadly * (1 - im[cells]) * crowd
+        # A plague's waves strike whatever people's immunity: it lives in the rats.
+        killed = p[cells] * deadly * (1 - (0 if plague is not None else im[cells])) * crowd
         p[cells] -= killed
         im[cells] = 1.0
         total = float(killed.sum())
-        self._record(state, start, deadly, cells, total)
+        self._record(state, start, deadly, cells, total, plague)
+        if plague is None and deadly >= cfg.plague_deadliness and cfg.plague_wave_max > 0:
+            people, volume = self._land_busy(state, towns, cells)
+            self.plagues.append({"id": state.tables["epidemics"][-1]["id"], "land": cells, "deadly": deadly,
+                                 "people": people, "trade": volume, "waves": 0,
+                                 "next": state.year + rng.uniform(cfg.plague_wave_min, cfg.plague_wave_max)})
         return total
 
-    def _record(self, state, cell, deadly, cells, killed):
+    def _record(self, state, cell, deadly, cells, killed, plague=None):
         world = state.world
         r, c = divmod(cell, world.ocean.shape[1])
         lat, lon = round(float(world.grid.lat[r, c]), 2), round(float(world.grid.lon[r, c]), 2)
@@ -126,7 +178,9 @@ class Disease(System):
         rec = {"id": len(recs), "year": state.year, "founded": state.year, "ended": state.year,
                "row": r, "col": c, "lat": lat, "lon": lon,
                "deadliness": round(deadly, 3), "cells": int(len(cells)), "deaths": round(killed),
-               "culture": culture, "local_name": local}
+               "culture": culture, "local_name": local,
+               "plague": plague["id"] if plague is not None else None,
+               "wave": plague["waves"] if plague is not None else 0}
         recs.append(rec)
         if killed >= state.config.epidemic_event_deaths:
             where = f" among the {people}" if people else ""

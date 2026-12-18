@@ -342,7 +342,7 @@ class Settlements(System):
             if not reach.any():
                 continue
             members, dm = members[reach], dm[reach]
-            rate = cfg.tribute * polity.cohesion[s] * (0.5 if records[s]["kind"] == "chiefdom" else 1.0)
+            rate = cfg.tribute * np.sqrt(polity.cohesion[s]) * (0.5 if records[s]["kind"] == "chiefdom" else 1.0)
             take = rate * g[members]
             kflat[nodes[members]] -= take
             tflat[cap] += float((take * np.exp(-dm / cfg.grain_reach)).sum())

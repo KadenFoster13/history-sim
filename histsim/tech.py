@@ -154,12 +154,12 @@ TECHS = (
     # The heavy mouldboard plough turns the wet clays of the north (Slavic and Frankish
     # lands ~600 CE): it needs iron and oxen.
     T("heavy_plough", "the heavy plough", "plough heavy soils with the mouldboard plough", "farming",
-      ("plough", "iron"), needs=("farming", "cattle"), rarity=20, crowd=0.5, earth=600,
+      ("plough", "iron"), needs=("farming", "cattle", "heavy_soil"), rarity=20, crowd=0.5, earth=600,
       effect="heavy, wet soils farmed far harder"),
     # Field rotation with fodder and legumes (the three-field system ~800 CE; Roman and
     # Chinese rotations before it).
     T("rotation", "field rotation", "rotate their fields with fodder and legumes", "farming",
-      ("manuring", "iron"), needs=("farming", "settled"), rarity=20, crowd=0.8, earth=800,
+      ("manuring", "iron"), needs=("farming", "settled", "summer_rain"), rarity=20, crowd=0.8, earth=800,
       effect="rain-fed land worked harder"),
     # Two harvests a year on watered land: quick-ripening rice (Champa rice in China ~1000 CE),
     # summer crops in the Islamic world, double-cropped fields in India.
@@ -229,7 +229,7 @@ INDEX = {t.key: i for i, t in enumerate(TECHS)}
 GROUPS = ("farming", "metals", "transport", "rule", "building")
 NEEDS = ("people", "farming", "settled", "herders", "tillers_or_herders", "herds", "cattle", "horse", "towns", "state", "kingdom",
          "water", "hills", "copper_near", "tin_near", "iron_near", "precious_near", "irrigable_near",
-         "dry_irrigable_near", "smiths", "milkers", "sheep", "pulses")
+         "dry_irrigable_near", "smiths", "milkers", "sheep", "pulses", "heavy_soil", "summer_rain")
 assert len(TECHS) <= 64
 for _t in TECHS:
     assert all(p in INDEX and INDEX[p] < INDEX[_t.key] for p in _t.prereqs), _t.key

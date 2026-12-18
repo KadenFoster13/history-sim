@@ -202,7 +202,16 @@ class Technology(System):
                 & (world.precip_mm < cfg.dry_irrigable_aridity * 55.0 * np.maximum(world.temperature_c, 1.0)),
                 cfg.irrigable_reach_km),
         }
+        heavy = (np.clip((world.precip_mm - 450) / 200, 0, 1) * np.clip((16 - world.temperature_c) / 4, 0, 1)
+                 * np.clip(world.temperature_c / 3, 0, 1))         # as farming.heavy
+        static["heavy_soil"] = land & (heavy >= cfg.tech_heavy_soil)
+        wr = getattr(world, "winter_rain", None)
+        static["summer_rain"] = land & ((wr < cfg.summer_dry_from) if wr is not None else True)
         self.static = {k: v.ravel() for k, v in static.items()}
+        from ..tech import bit as _b
+        self.hand_bits = np.uint64(0)
+        for k in cfg.tech_farm_to_farm:
+            self.hand_bits |= np.uint64(_b(k))
         # Bits of the technologies that need (or are kept by) each need.
         self.need_bits = {n: np.uint64(sum(1 << i for i, t in enumerate(TECHS) if n in t.needs)) for n in NEEDS}
         self.keep_bits = {n: np.uint64(sum(1 << i for i, t in enumerate(TECHS) if n in t.keep_needs)) for n in NEEDS}
@@ -363,9 +372,10 @@ class Technology(System):
             nb = self.neighbours[:, idx]
             near = tech[nb[0]] | tech[nb[1]] | tech[nb[2]] | tech[nb[3]] | sea[idx]
             if far is not None:
+                far = far & ~self.hand_bits         # field methods go farm to farm
                 near |= far
             if offer is not None:
-                near |= offer[idx]                 # what trading partners know
+                near |= offer[idx] & ~self.hand_bits   # what trading partners know
             cand = near & ~known & usable
             j = np.flatnonzero(cand)
             if not len(j):
@@ -382,7 +392,7 @@ class Technology(System):
                 if far is not None:
                     count = count + cfg.tech_far_weight * ((far[j[sel]] & b) != 0)
                 chance = 1 - np.exp(-rate * count / 2 * ease[j[sel]])
-                if offer is not None:              # by trade: a chance per step, by how busy
+                if offer is not None and not (b & self.hand_bits):   # by trade: a chance per step
                     traded = (offer[cells[sel]] & b) != 0
                     w = trade.offer_weight[cells[sel]] * traded
                     chance = 1 - (1 - chance) * np.exp(-cfg.trade_tech * w * dt / rounds / 10)

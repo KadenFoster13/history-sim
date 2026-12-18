@@ -189,11 +189,24 @@ class SimConfig:
     # clearances, ~1000-1300), so thin lands stayed wooded. Intensity counts on the cleared share.
     forest_clearing: bool = True        # off: all forest farmland can be worked hard the day farmers come
     forest_open: float = 0.15           # share of forest farmland open when farmers come (glades, burns,
+    forest_open_dry: float = 0.6        # ... up to this in summer-dry (winter-rain) woodland: open evergreen oak
+                                        #   and maquis that burns in the dry season and goats keep down (Greece,
+                                        #   Italy, Anatolia: opened in the Neolithic and Bronze Age), rising from
+    forest_dry_from: float = 0.4        #   this share of the rain in the colder half
+    forest_dry_full: float = 0.7        #   to this
                                         #   light soils; floodplains as far as they flood)
     forest_clear_rate: float = 5e-5     # km2 a farmer clears a year (x the share still wooded):
                                         #   the cleared share grows by this x farmers per km2
     forest_clear_iron: float = 3.0      # ... x this with iron axes
     forest_regrow_years: float = 150.0  # half-life of clearings left unfarmed (back toward forest_open)
+    # Farmers clear for need: a household keeps open only the land it works (fields, fallow,
+    # meadow and the pasture for its beasts), so the cleared share stops at forest_open +
+    # people per km2 x the land one person works; beyond that the fields go back to scrub.
+    # Tools set how much one person works: hoe and digging stick, an ard and an ox pair, a
+    # heavy plough's team (open land ran ~3-5 ha a head in medieval Europe).
+    forest_work_hoe: float = 0.015      # km2 of open land a person keeps with hoes
+    forest_work_plough: float = 0.035   # ... with the ard and oxen
+    forest_work_heavy: float = 0.05     # ... with the heavy plough's team
     # Paddies are built by farmers' labour: bunds, levelled fields, channels. Early rice
     # farmers had small plots on wet margins (Tianluoshan, Caoxieshan ~4000 BCE); the valley
     # floors were levelled over millennia, faster with iron tools, and the lower Yangtze's
@@ -277,7 +290,7 @@ class SimConfig:
     collect_officials: float = 0.25     # ... officials (bureaucracy),
     collect_coinage: float = 0.25       # ... and coinage (markets)
     collect_rank: float = 0.5           # ... and with social ranking before states (temples, chiefs: x ranking)
-    tribute: float = 0.3                # share of its towns' gathered food a fully cohesive state sends its capital
+    tribute: float = 0.3                # share of its towns' gathered food a fully cohesive state sends its capital (x root of cohesion, 0.59)
                                         # (x cohesion; half in a chiefdom), less what is eaten on the way (Rome's annona)
     buy_market: float = 0.3             # a city short of food buys others' spare grain this readily without coinage
                                         # (all of it with coinage), along the chain of towns (Athens on Black Sea grain)
@@ -555,6 +568,58 @@ class SimConfig:
     secession_threshold: float = 1.9    # restlessness (distance / reach + culture gap, x weakness)
                                         # above which a region may break away
     rebellion_years: float = 500.0
+    # The sea as a highway (0.58): for a people who sail, the sea joins coasts more than it
+    # parts them (Carthage's Spain and Sardinia, Athens' Aegean, Rome's provinces, Venice):
+    # ruling by sea is counted along the water from the state's port, coasts a voyage apart
+    # face each other in war, and seafaring states plant themselves on stateless coasts.
+    sea_rule: bool = True
+    sea_rule_cost: float = 0.8          # cost per km of ruling by sea (open plain on foot = 1; storms,
+                                        #   sailing seasons, slow word dearer than freight's 0.03)
+    sea_overseas_hold: float = 0.5      # strength of a state's land with no land route to its capital (overseas
+                                        #   provinces: England's France, Venice's Greek ports - each army shipped,
+                                        #   while a rival marches in by land)
+    sea_whole: bool = False             # may states touching only by sea swallow one another whole (submission,
+                                        #   annexation in a peace, a vassal absorbed)? No: overseas land is won
+                                        #   district by district, or held as vassals that stay vassals
+    # Fleets (0.57): what a state can send across the water is not its whole army but what its
+    # seafaring coasts can man and its treasury can pay for - ships, crews, wages (the Athenian
+    # fleet manned by thetes and paid from the tribute; Rome built fleets only when it had to,
+    # the Mongols' Japanese fleets were levied from Korea and south China).
+    fleet_sailors: float = 2.0          # the strength a state brings by sea is its strength x this x the share of
+                                        #   its people on sailing coasts (weighted by 2 x their seafaring trait),
+                                        #   at most its whole strength,
+    fleet_money: float = 0.5            #   x (1 - this + this x how full its treasury is),
+    sea_rule_km: float = 3000.0         # longest voyage (km of coastal sailing) that still counts toward ruling
+    sea_front_km: float = 400.0         # km of coastal sailing (open water x3, paddling x15) across which
+                                        #   coastal districts of two states face each other in war
+    sea_front_weight: float = 0.25       # a sea front counts this much of a land border as long
+    sea_war_rate: float = 0.03          # yearly chance a district across a sea front falls (x 2 x the
+                                        #   attacker's share of strength, the defender's x (1 + sea_defence))
+    sea_defence: float = 2.0
+    sea_settle_rate: float = 0.02       # yearly chance a state takes in a stateless coast within sea_front_km
+                                        #   (x what the coast is worth, x 2 x its people's coastal share, at most 1)
+    # Rulers move their seat (0.59): not to the biggest town but to the best site - one
+    # that can be fed (water, trade), central to the realm, facing its main threat,
+    # defensible, among the rulers' own people (Memphis, Itjtawy, Pi-Ramesses, Nimrud,
+    # Constantinople, Ravenna, Luoyang under the Wei, Baghdad, Beijing under the Ming);
+    # most often when a new house takes the throne, when the capital can't be fed, or when
+    # the main threat lies far from it. A seat chosen badly stays small (Daulatabad).
+    capital_moves: bool = True
+    capital_move_chance: float = 0.05   # chance per admin check that rulers weigh a move (x triggers)
+    capital_move_new_house: float = 4.0 # ... x this after a new house took the throne
+    capital_move_unfed: float = 2.0     # ... x this when the capital is under capital_move_unfed_share of its pull
+    capital_move_unfed_share: float = 0.3
+    capital_move_far_threat: float = 2.0  # ... x this when the main threat's border is over capital_threat_km away
+    capital_threat_km: float = 1000.0
+    capital_move_margin: float = 0.25   # the best site must beat the seat by this (site score) to move
+    capital_move_cohesion: float = 0.9  # cohesion kept after a move (the old heartland's grudge)
+    capital_site_food: float = 1.5      # site score weights: fed by water and trade,
+    capital_site_centre: float = 0.6    #   central to the realm's people,
+    capital_site_threat: float = 0.5    #   facing the main threat,
+    capital_site_defence: float = 0.3   #   defensible,
+    capital_site_home: float = 0.4      #   among the rulers' own people
+    capital_min_people: float = 1_000_000.0  # states this big weigh moves
+    capital_move_years: float = 100.0   # ... and not within this many years of their last move
     collapse_cohesion: float = 0.10     # a big state whose cohesion falls below this falls apart
     collapse_min_cells: int = 30        # ... if it has at least this many cells
     collapse_keep: float = 0.45         # ... keeping the land nearest its capital up to this share of its people;
@@ -707,6 +772,13 @@ class SimConfig:
     tech_practice_power: float = 0.5    #   (rate = (people / tech_practice_people) ** this, at most 1); LAG is the
                                         #   experience needed
     tech_practice_fade: float = 300.0   # ... experience halves in this many years where nobody can practise it
+    # Field methods that answer one kind of land (0.57): the heavy plough is worked out and
+    # taken up only on heavy, wet soil (the ard did as well on the Mediterranean's light
+    # soils), rotation only where spring crops get summer rain (the Mediterranean kept two
+    # fields); and they go farm to farm, not along trade routes (the mouldboard took
+    # 300-400 years from the Frankish heartland to England and Poland).
+    tech_heavy_soil: float = 0.3        # heavy soil (farming.heavy) from which the heavy plough pays
+    tech_farm_to_farm: tuple = ("heavy_plough",)   # spread only by neighbours (and short sea crossings)
     tech_need_floor: float = 0.2        # field methods found where they answer a need (heavy soil for the heavy plough,
                                         #   livestock for manuring and rotation): this share of the chance elsewhere
     tech_iron_tin_need: float = 2.0     # iron found this much more (+) readily by bronze users with no tin of their own
@@ -771,6 +843,17 @@ class SimConfig:
     epidemic_rounds: int = 40           # rounds of spread within the decade it breaks out
     immunity_half_life: float = 40.0    # survivors' immunity halves in this many years (new generations)
     epidemic_event_deaths: float = 1e6  # outbreaks killing this many make the chronicle
+    # Plague lives in rats and their fleas, not in people: an outbreak this deadly takes root
+    # in the land it struck and comes back as the rats breed back (Justinian's ~18 waves,
+    # 541-750; the Black Death's every 10-20 years for three centuries), striking whatever
+    # people's immunity (the newborn since the last wave, those it missed). It dies out as
+    # the towns and trade that keep its rats and carry them shrink (0.57).
+    plague_deadliness: float = 0.15     # outbreaks at least this deadly take root (~1 in 8)
+    plague_wave_min: float = 8.0        # years between waves: from this ...
+    plague_wave_max: float = 15.0       # ... to this
+    plague_wave_deadliness: float = 0.4 # a wave kills this share of what the first outbreak did
+    plague_end: float = 0.08            # chance a wave is the last in a land as busy as when it began
+    plague_town_end: float = 0.5        # ... plus this x how far its towns and trade have shrunk since
 
     # Rulers and dynasties (phase 5 step 2; systems/rulers.py). A ruler's values (0..1) act as
     # 1 + strength x (value - 0.5) x 2.

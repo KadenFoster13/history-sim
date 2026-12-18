@@ -435,6 +435,9 @@ class States(System):
         local = np.zeros(own.size, np.float32)
         _local_strength(flat, state.cells["state_distance"].ravel(), 25.0 * (self.scale - 1), self.reach,
                         np.sqrt(self.power), local)
+        ov = getattr(self, "_overseas", None)
+        if cfg.sea_rule and ov is not None and len(ov) == local.size and cfg.sea_overseas_hold != 1:
+            local[ov & (flat > 0)] *= cfg.sea_overseas_hold
         self.local = local.reshape(own.shape)
 
     def _refresh_new(self, state):
@@ -525,6 +528,9 @@ class States(System):
                 self._summary(state)
             self._absorb(state, rounds)
             self._fight(state, rounds)
+            if cfg.sea_rule:
+                self._sea_settle(state, rounds)
+                self._sea_fight(state, rounds)
         if state.year - self._last_decide >= cfg.decision_years:
             self._last_decide = state.year
             self._decide(state)
@@ -1298,7 +1304,7 @@ class States(System):
                 continue
             # A vassal seated in a land its overlord claims whole is absorbed sooner (the land is one).
             rate = cfg.vassal_integrate * (cfg.unity_integrate if (int(o), int(v)) in self._unity_now else 1.0)
-            if years >= cfg.vassal_integrate_years and over <= 1.0 and \
+            if years >= cfg.vassal_integrate_years and over <= 1.0 and not self._sea_only((min(o, int(v)), max(o, int(v)))) and \
                     self.rng.random() < 1 - np.exp(-rate * cfg.admin_years / 100):
                 mask = own == v
                 own[mask] = o
@@ -1335,7 +1341,8 @@ class States(System):
             return
         if share >= cfg.peace_crush or war.get("capital_fell") or war.get("decisive"):
             whole = self.people[winner] + self.people[loser] if max(winner, loser) < len(self.people) else 1e18
-            if whole <= self.hold[winner] * cfg.peace_annex_hold and self.overlord[winner] == 0:
+            if whole <= self.hold[winner] * cfg.peace_annex_hold and self.overlord[winner] == 0 \
+                    and not self._sea_only((min(winner, loser), max(winner, loser))):
                 mask = own == loser
                 own[mask] = winner
                 self._end_state(state, int(loser), f"annexed by the {records[winner]['title']}")
@@ -1985,6 +1992,118 @@ class States(System):
             rec["capital_name"] = self._place_name(state, cell) or rec["capital_name"]
             self._rec_version += 1
 
+    def _move_capitals(self, state):
+        """Rulers weigh moving their seat to the best site of their realm (capital_* config)."""
+        cfg = state.config
+        own = state.cells["state"]
+        flat = own.ravel()
+        pop = state.cells["population"].ravel()
+        size = state.cells.get("settlement")
+        size = np.zeros(self.n) if size is None else size.ravel()
+        trade = state.cells.get("trade")
+        trade = np.zeros(self.n) if trade is None else trade.ravel()
+        culture = state.cells.get("culture")
+        culture = np.zeros(self.n, np.int64) if culture is None else culture.ravel()
+        records = state.tables["states"]
+        polity_recs = records
+        water = (self.coast.ravel() | (self.river_side.ravel() > 0))
+        defence = np.clip(self.defence.ravel(), 0, 1)
+        seen = self.__dict__.setdefault("_cap_house", {})
+        borders = None
+        order = np.argsort(flat, kind="stable")
+        bounds = np.searchsorted(flat[order], np.arange(len(records) + 1))
+        for sid in list(self.alive_ids()):
+            if sid >= len(self.people) or self.people[sid] < cfg.capital_min_people:
+                continue
+            rec = records[sid]
+            if rec["kind"] == "chiefdom" or rec.get("nomadic"):
+                continue
+            house = rec.get("dynasty")
+            new_house = sid in seen and seen[sid] != house
+            seen[sid] = house
+            moves = rec.get("capital_moves") or []
+            if moves and state.year - moves[-1][0] < cfg.capital_move_years:
+                continue
+            cells = order[bounds[sid]:bounds[sid + 1]]
+            cells = cells[pop[cells] > 0]
+            if len(cells) < 4:
+                continue
+            cap = int(rec["capital"])
+            pull = cfg.capital_share * self.people[sid] * np.sqrt(max(self.cohesion[sid], 0.0))
+            unfed = size[cap] < cfg.capital_move_unfed_share * pull
+            # The main threat: the strongest neighbour at least half our strength.
+            if borders is None:
+                borders = self._borders(state)
+            rival, rp = 0, 0.5 * float(self.power[sid])
+            for (a, b) in borders:
+                o = b if a == sid else a if b == sid else 0
+                if o and o < len(self.power) and self.power[o] > rp:
+                    rival, rp = o, float(self.power[o])
+            front = None
+            if rival:
+                m = np.zeros(self.n, bool)
+                m[cells] = True
+                g = own
+                near = np.zeros(own.shape, bool)
+                for dy, dx in DIRECTIONS4:
+                    near |= shift(g, dy, dx) == rival
+                fc = np.flatnonzero(near.ravel() & m)
+                if len(fc):
+                    front = fc[np.linspace(0, len(fc) - 1, min(len(fc), 100)).astype(int)]
+            far = False
+            if front is not None:
+                far = great_circle_km(self.xyz[front], self.xyz[cap]).min() > cfg.capital_threat_km
+            chance = cfg.capital_move_chance * (cfg.capital_move_new_house if new_house else 1.0) \
+                * (cfg.capital_move_unfed if unfed else 1.0) * (cfg.capital_move_far_threat if far else 1.0)
+            if self.rng.random() >= min(chance, 1.0):
+                continue
+            # Candidate sites: its towns, and busy places on the water among well-peopled land
+            # (a new city must be fed: Baghdad, Constantinople - not an empty shore).
+            towns = cells[size[cells] >= state.config.town_min]
+            wet = cells[water[cells] & (trade[cells] >= cfg.trade_half) & (pop[cells] >= np.median(pop[cells]))]
+            if len(wet) > 20:
+                wet = wet[np.argsort(trade[wet])[-20:]]
+            cand = np.unique(np.concatenate([towns[np.argsort(size[towns])[-30:]], wet, [cap]]))
+            if len(cand) < 2:
+                continue
+            smax = max(float(size[cand].max()), 1.0)
+            food = 0.4 * water[cand] + 0.3 * trade[cand] / (trade[cand] + cfg.trade_half) + 0.3 * size[cand] / smax
+            sample = cells[np.linspace(0, len(cells) - 1, min(len(cells), 300)).astype(int)]
+            wts = pop[sample] / max(pop[sample].sum(), 1.0)
+            d = np.array([(great_circle_km(self.xyz[sample], self.xyz[c]) * wts).sum() for c in cand])
+            centre = (d.max() - d) / max(d.max() - d.min(), 1e-9)
+            if front is not None:
+                dt_ = np.array([great_circle_km(self.xyz[front], self.xyz[c]).min() for c in cand])
+                threat = np.clip(1 - dt_ / cfg.capital_threat_km, 0, 1)
+            else:
+                threat = np.zeros(len(cand))
+            rc = self.ruler_culture[sid] if sid < len(self.ruler_culture) else 0
+            home = (culture[cand] == rc).astype(float) if rc else np.ones(len(cand))
+            score = (cfg.capital_site_food * food + cfg.capital_site_centre * centre + cfg.capital_site_threat * threat
+                     + cfg.capital_site_defence * defence[cand] + cfg.capital_site_home * home)
+            i = int(np.argmax(score))
+            j = int(np.flatnonzero(cand == cap)[0])
+            if cand[i] == cap or score[i] < score[j] + cfg.capital_move_margin:
+                continue
+            new = int(cand[i])
+            old_name = rec["capital_name"]
+            rec["capital"] = new
+            name = self._place_name(state, new)
+            if name is None:                      # a new seat: named for the nearest named place
+                places = [p for p in (state.tables.get("settlements") or []) if p]
+                if places:
+                    r0, c0 = divmod(new, own.shape[1])
+                    la0, lo0 = float(state.world.grid.lat[r0, c0]), float(state.world.grid.lon[r0, c0])
+                    near = min(places, key=lambda p: (p["lat"] - la0) ** 2 + ((p["lon"] - lo0) * np.cos(np.radians(la0))) ** 2)
+                    name = f"a new seat near {near['name']}"
+            rec["capital_name"] = name or rec["capital_name"]
+            rec.setdefault("capital_moves", []).append([state.year, cap, new])
+            self.cohesion[sid] *= cfg.capital_move_cohesion
+            self._rec_version += 1
+            if self._notable(sid, sid):
+                state.event("state", f"The {rec['title']} moves its capital from {old_name} to {rec['capital_name']}.",
+                            state_id=sid)
+
     def _best_capital(self, state, sid):
         own = state.cells["state"]
         cells = np.flatnonzero(own == sid)
@@ -2025,6 +2144,16 @@ class States(System):
                 la.append(self.local[m]); lb.append(shift(self.local, dy, dx)[m])
                 pa.append(self._edge_barrier(dy, dx)[m])
                 ma.append(near[m]); mb.append(shift(near, dy, dx)[m])
+        if a_list:
+            k0 = np.unique(np.minimum(np.concatenate(a_list), np.concatenate(b_list)).astype(np.int64) * 65536
+                           + np.maximum(np.concatenate(a_list), np.concatenate(b_list)).astype(np.int64))
+            self._land_pairs = set(int(k) for k in k0)
+        else:
+            self._land_pairs = set()
+        sea = self._sea_border_parts(state, own, near) if self.cfg.sea_rule else None
+        if sea is not None:
+            a_list.append(sea[0]); b_list.append(sea[1]); la.append(sea[2]); lb.append(sea[3])
+            pa.append(sea[4]); ma.append(sea[5]); mb.append(sea[6])
         if not a_list:
             return {}
         a, b = np.concatenate(a_list).astype(np.int64), np.concatenate(b_list).astype(np.int64)
@@ -2163,6 +2292,8 @@ class States(System):
             mine = holds.get(sid, {})
             for other, count, ratio, bar, their_mines in nbs:
                 pair = (min(sid, other), max(sid, other))
+                if self._sea_only(pair):        # a war across the water looks as hard as it is
+                    ratio = ratio / (1 + cfg.sea_defence) * float(np.sqrt(self._fleet_of(np.array([sid]))[0]))
                 # The whole land: the largest share we hold of a land they also hold part of.
                 claim, inside = 0.0, False
                 for land, (theirs, people) in holds.get(other, {}).items():
@@ -2202,7 +2333,10 @@ class States(System):
                 if action == "war" and pair not in self.pair_war:
                     self._declare(state, sid, target, self.ai.aims.get(target, "conquest"))
                 elif action == "annex" and pair not in self.pair_war:
-                    self._submit(state, target, sid)
+                    if self._sea_only(pair):
+                        self._make_vassal(state, target, sid, "submits")
+                    else:
+                        self._submit(state, target, sid)
                 elif action == "vassal" and pair not in self.pair_war:
                     self._make_vassal(state, target, sid, "submits")
                 elif action == "ally" and pair not in self.pair_war:
@@ -2392,6 +2526,9 @@ class States(System):
             sub = self._same_state_graph(own)
             dist = dijkstra(sub, directed=False, indices=caps, min_only=True)
             out = np.where(own > 0, dist, np.inf)
+            self._overseas = (own.ravel() > 0) & ~np.isfinite(out.ravel())
+            if state.config.sea_rule:
+                out = self._sea_distances(state, own, sub, caps, out)
         else:
             cells = np.flatnonzero(own == only)
             g = self.graph[cells][:, cells]
@@ -2407,6 +2544,268 @@ class States(System):
             cap_xyz = self.xyz[np.array([records[s]["capital"] if records[s] else 0 for s in range(len(records))])]
             out[lost] = 2 * great_circle_km(self.xyz[lost], cap_xyz[own[lost]])
         state.cells["state_distance"] = out.reshape(state.shape).astype(np.float32)
+
+    # ------------------------------------------------------ the sea as a highway
+    def _sailing(self, state):
+        tech = state.cells.get("tech")
+        if tech is None:
+            return np.zeros(self.n, bool)
+        from ..tech import bit
+        return (tech.ravel() & np.uint64(bit("sailing"))) != 0
+
+    def _sea_distances(self, state, own, sub, caps, out):
+        """Distance to the capital by land or by sea from the state's port (its coastal cell
+        nearest the capital by land), whichever is shorter, for states whose port sails: the
+        voyage as the crow flies x sea_rule_cost, then overland from where it lands."""
+        cfg = state.config
+        flat = own.ravel()
+        coast = self.coast.ravel() & (flat > 0)
+        cc = np.flatnonzero(coast & np.isfinite(out))
+        if not len(cc):
+            return out
+        sc = flat[cc]
+        order = np.lexsort((out[cc], sc))          # per state, its coastal cells nearest the capital first
+        first = np.ones(len(order), bool)
+        first[1:] = sc[order][1:] != sc[order][:-1]
+        port_of = {int(s): int(c) for s, c in zip(sc[order][first], cc[order][first])}
+        sailing = self._sailing(state)
+        ports = np.array([port_of.get(int(s), -1) for s in range(int(flat.max()) + 1)], np.int64)
+        allc = np.flatnonzero(coast)
+        s_all = flat[allc]
+        p = ports[s_all]
+        ok = (p >= 0)
+        ok[ok] &= sailing[p[ok]]
+        if not ok.any():
+            return out
+        allc, p = allc[ok], p[ok]
+        # The voyage along the sea lanes from the port (not as the crow flies across land).
+        g_sea = getattr(self, "_sea_graph", None)
+        if g_sea is None:
+            return out
+        voy = np.full(len(allc), np.inf)
+        order2 = np.argsort(p, kind="stable")
+        ps = p[order2]
+        starts = np.flatnonzero(np.r_[True, ps[1:] != ps[:-1]])
+        ends = np.r_[starts[1:], len(ps)]
+        for a, b in zip(starts, ends):
+            idx = order2[a:b]
+            if b - a < 2:
+                continue
+            dd = dijkstra(g_sea, directed=False, indices=int(ps[a]), limit=cfg.sea_rule_km)
+            voy[idx] = dd[allc[idx]]
+        keep = np.isfinite(voy)
+        if not keep.any():
+            return out
+        allc, p, voy = allc[keep], p[keep], voy[keep]
+        d_sea = out[p] + voy * cfg.sea_rule_cost
+        n = self.n
+        caps = np.asarray(caps, np.int64)
+        rows = np.concatenate([np.full(len(caps), n), np.full(len(allc), n)])
+        cols = np.concatenate([caps, allc])
+        data = np.concatenate([np.full(len(caps), 1e-6), np.maximum(d_sea, 1e-6)])
+        s = sub.tocoo()
+        g = coo_matrix((np.concatenate([s.data, data, data]),
+                        (np.concatenate([s.row, rows, cols]), np.concatenate([s.col, cols, rows]))),
+                       shape=(n + 1, n + 1)).tocsr()
+        d = dijkstra(g, directed=False, indices=n)[:n]
+        return np.where(flat > 0, np.minimum(out, d), np.inf)
+
+    def _sea_links(self, state):
+        """Who faces whom across the water (worked out each admin step): coastal districts of
+        different states within sea_front_km of sailing of each other, and stateless peopled
+        coasts within that of a state's sailing coast. The sea is crossed at the trade lanes'
+        costs relative to coastal sailing (open water by seagoing ships x3, paddling x15)."""
+        cfg = state.config
+        self._sea_pairs = np.zeros((0, 2), np.int64)
+        self._sea_free = np.zeros((0, 2), np.int64)
+        trade = state.tables.get("trade")
+        if trade is None:
+            return
+        own = state.cells["state"].ravel()
+        pop = state.cells["population"].ravel()
+        cost = trade._costs(state, state.cells.get("tech")) / max(cfg.sea_cost_sail, 1e-9)
+        sea = trade.mask.ravel() & ~trade.land.ravel()
+        cl = self.coast.ravel()
+        ea, eb, km = trade.ea, trade.eb, trade.ekm
+        both = sea[ea] & sea[eb]
+        land_a = cl[ea] & sea[eb]
+        land_b = sea[ea] & cl[eb]
+        f = np.where(both, 0.5 * (np.maximum(cost[ea], 1) + np.maximum(cost[eb], 1)),
+                     np.where(land_a, np.maximum(cost[eb], 1), np.maximum(cost[ea], 1)))
+        keep = (both | land_a | land_b) & (f < 1e4)
+        ea, eb, w = ea[keep], eb[keep], km[keep] * f[keep]
+        both, land_a, land_b = both[keep], land_a[keep], land_b[keep]
+        g = coo_matrix((np.concatenate([w, w]), (np.concatenate([ea, eb]), np.concatenate([eb, ea]))),
+                       shape=(self.n, self.n)).tocsr()
+        self._sea_graph = g
+        src_cells = np.flatnonzero(cl & (own > 0) & (pop > 0) & self._sailing(state))
+        if not len(src_cells):
+            return
+        dist, _, src = dijkstra(g, directed=False, indices=src_cells, min_only=True,
+                                return_predecessors=True, limit=cfg.sea_front_km)
+        lim = cfg.sea_front_km
+        pairs = []
+        # Across open water between two states' sailing coasts.
+        ok = both & np.isfinite(dist[ea]) & np.isfinite(dist[eb]) & (src[ea] >= 0) & (src[eb] >= 0)
+        ok &= dist[ea] + w + dist[eb] <= lim
+        ok &= own[np.maximum(src[ea], 0)] != own[np.maximum(src[eb], 0)]
+        pairs.append(np.stack([src[ea][ok], src[eb][ok]], 1))
+        # Onto any coast (sailing or not) a voyage from a state's sailing coast.
+        for s_side, l_side, m in ((eb, ea, land_a), (ea, eb, land_b)):
+            ok = m & np.isfinite(dist[s_side]) & (src[s_side] >= 0) & (dist[s_side] + w <= lim)
+            sv, lv = src[s_side][ok], l_side[ok]
+            o_s, o_l = own[np.maximum(sv, 0)], own[lv]
+            hit = (o_l > 0) & (o_l != o_s)
+            pairs.append(np.stack([sv[hit], lv[hit]], 1))
+            free = (o_l == 0) & (pop[lv] > 0)
+            if free.any():
+                self._sea_free = np.concatenate([self._sea_free, np.stack([lv[free], sv[free]], 1)])
+        p = np.concatenate(pairs) if pairs else np.zeros((0, 2), np.int64)
+        if len(p):
+            p = np.unique(np.sort(p, 1), axis=0)
+        self._sea_pairs = p
+        if len(self._sea_free):
+            self._sea_free = np.unique(self._sea_free, axis=0)
+
+    def _sea_current(self, own):
+        """Sea-front cell pairs whose two sides are (still) different states."""
+        p = getattr(self, "_sea_pairs", None)
+        if p is None or not len(p):
+            return None
+        flat = own.ravel()
+        a, b = flat[p[:, 0]], flat[p[:, 1]]
+        ok = (a > 0) & (b > 0) & (a != b)
+        return p[ok] if ok.any() else None
+
+    def _fleets(self, state):
+        """Each state's fleet: the share (0..1) of its strength it can carry by sea (fleet_* config)."""
+        cfg = state.config
+        n = len(self.people)
+        own = state.cells["state"].ravel()
+        pop = state.cells["population"].ravel()
+        wet = self.coast.ravel() & self._sailing(state) & (own > 0)
+        naming = state.tables.get("naming")
+        sea = naming.trait_cells(state, "seafaring").ravel() if naming is not None and hasattr(naming, "trait_cells") \
+            else np.full(self.n, 0.5)
+        sailors = np.bincount(own[wet], weights=pop[wet] * 2 * sea[wet], minlength=n)[:n]
+        f = np.clip(cfg.fleet_sailors * sailors / np.maximum(self.people[:n], 1.0), 0, 1)
+        if cfg.treasury and len(self.treasury) >= n and len(self.revenue) >= n:
+            full = np.clip(self.treasury[:n] / np.maximum(cfg.treasury_cap_years * self.revenue[:n], 1e-9), 0, 1)
+            f = f * (1 - cfg.fleet_money + cfg.fleet_money * full)
+        self._fleet = f                    # (battle losses are already in its strength)
+
+    def _fleet_of(self, sids):
+        f = getattr(self, "_fleet", None)
+        sids = np.asarray(sids, np.int64)
+        if f is None:
+            return np.ones(len(sids))
+        ok = sids < len(f)
+        return np.where(ok, f[np.where(ok, sids, 0)], 0.0)
+
+    def _sea_only(self, pair):
+        """True if two states touch only across the sea (no land border at the last count)."""
+        if not self.cfg.sea_rule or self.cfg.sea_whole:
+            return False
+        lp = getattr(self, "_land_pairs", None)
+        return lp is not None and (int(pair[0]) * 65536 + int(pair[1])) not in lp
+
+    def _sea_border_parts(self, state, own, near):
+        """Sea fronts as border parts for _borders (each pair counts sea_front_weight, the
+        water a full barrier)."""
+        p = self._sea_current(own)
+        if p is None:
+            return None
+        flat, loc, mines = own.ravel(), self.local.ravel(), near.ravel()
+        w = self.cfg.sea_front_weight
+        keep = self.rng.random(len(p)) < w            # each pair counts sea_front_weight of a land edge
+        p = p[keep]
+        if not len(p):
+            return None
+        i, j = p[:, 0], p[:, 1]
+        return (flat[i], flat[j], loc[i], loc[j], np.ones(len(p), np.float32), mines[i], mines[j])
+
+    def _sea_fight(self, state, rounds=1):
+        """At war across a sea front, coastal districts fall to fleets and landings."""
+        if not self.wars:
+            return
+        own = state.cells["state"]
+        p = self._sea_current(own)
+        if p is None:
+            return
+        cfg = state.config
+        dt = self.every / rounds
+        flat, loc = own.ravel(), self.local.ravel()
+        tgt, att = [], []
+        for x, y in ((0, 1), (1, 0)):
+            a, d = p[:, x], p[:, y]
+            sa, sd = flat[a], flat[d]
+            at_war = np.array([(min(u, v), max(u, v)) in self.pair_war for u, v in zip(sa, sd)], bool)
+            if at_war.any():
+                tgt.append(d[at_war]); att.append(a[at_war])
+        if not tgt:
+            return
+        tgt, att = np.concatenate(tgt), np.concatenate(att)
+        la, ld = loc[att] * np.sqrt(self._fleet_of(flat[att])), loc[tgt]
+        share = la / np.maximum(la + ld * (1 + cfg.sea_defence), 1e-12)
+        prob = 1 - np.exp(-cfg.sea_war_rate * 2 * share * dt)
+        best = np.zeros(self.n); who = np.zeros(self.n, np.int64)
+        order = np.argsort(prob)
+        best[tgt[order]] = prob[order]; who[tgt[order]] = flat[att[order]]
+        mask = np.zeros(self.n, bool); mask[tgt] = True
+        flip = hits(self.rng, mask, best).reshape(own.shape)
+        if not flip.any():
+            return
+        cells = np.flatnonzero(flip)
+        losers, winners = flat[cells].copy(), who[cells]
+        pop = state.cells["population"]
+        dead = pop.flat[cells] * cfg.conquest_loss
+        pop.flat[cells] -= dead
+        self._deaths += float(dead.sum())
+        flat[cells] = winners
+        self._gain(winners)
+        records = state.tables["states"]
+        for a, b in zip(winners, losers):
+            war = self.wars.get(self.pair_war.get((min(a, b), max(a, b))))
+            if war is not None:
+                war["net"] += 1 if a in war["attackers"] else -1
+                war["cells"] += 1
+        for b in np.unique(losers):
+            cap = records[b]["capital"]
+            if own.flat[cap] != b:
+                self._capital_falls(state, int(b), int(own.flat[cap]))
+        self._patch_distances(state, flip)
+
+    def _sea_settle(self, state, rounds=1):
+        """Seafaring states plant themselves on stateless coasts a voyage away (Phoenician
+        and Greek colonies, Carthage's Spain, the Norse in the isles): by what the coast is
+        worth and how much the state lives by the sea."""
+        f = getattr(self, "_sea_free", None)
+        if f is None or not len(f):
+            return
+        cfg = state.config
+        own = state.cells["state"]
+        flat = own.ravel()
+        pop = state.cells["population"].ravel()
+        v, s = f[:, 0], flat[f[:, 1]]
+        ok = (flat[v] == 0) & (pop[v] > 0) & (s > 0)
+        if not ok.any():
+            return
+        v, s = v[ok], s[ok]
+        n = len(self.people)
+        coastal = np.bincount(flat[self.coast.ravel()], weights=pop[self.coast.ravel()], minlength=n)[:n]
+        share = np.clip(2 * coastal / np.maximum(self.people[:n], 1.0), 0, 1)
+        s = np.minimum(s, n - 1)
+        worth = np.clip(self._creep(state).ravel()[v] / max(cfg.creep_pace, 1e-9), 0, 1)
+        prob = 1 - np.exp(-cfg.sea_settle_rate * worth * share[s] * self.every / rounds)
+        best = np.zeros(self.n); who = np.zeros(self.n, np.int64)
+        order = np.argsort(prob)
+        best[v[order]] = prob[order]; who[v[order]] = s[order]
+        mask = np.zeros(self.n, bool); mask[v] = True
+        take = hits(self.rng, mask, best).reshape(own.shape)
+        if take.any():
+            flat[take.ravel()] = who[take.ravel()]
+            self._gain(who[take.ravel()])
+            self._patch_distances(state, take)
 
     def _same_state_graph(self, own):
         a, b = self.edges
@@ -2425,12 +2824,24 @@ class States(System):
         for dy, dx in DIRECTIONS4:
             same = shift(own, dy, dx) == own
             best = np.where(changed & same, np.minimum(best, shift(dist, dy, dx) + step), best)
+        if state.config.sea_rule and not np.isfinite(best[changed]).all():
+            # Gained overseas: as far as the sea voyage from the capital, until the next count.
+            cells = np.flatnonzero(changed.ravel() & ~np.isfinite(best.ravel()))
+            records = state.tables["states"]
+            caps = np.array([records[s]["capital"] for s in own.ravel()[cells]], np.int64)
+            far = great_circle_km(self.xyz[cells], self.xyz[caps]) * state.config.sea_rule_cost * 2
+            best.ravel()[cells] = far
         dist[changed] = np.where(np.isfinite(best[changed]), best[changed], 1e5)
 
     def _admin(self, state):
         cfg = state.config
         records = state.tables["states"]
         self._tidy(state)
+        if cfg.sea_rule:
+            self._sea_links(state)
+            self._fleets(state)
+        if cfg.capital_moves:
+            self._move_capitals(state)
         self._distances(state)
         self._summary(state)
         self._secessions(state)
