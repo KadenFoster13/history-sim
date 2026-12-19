@@ -120,7 +120,7 @@ TECHS = (
     T("writing", "writing", "invent writing", "rule", ("counting",), needs=("towns",), finds=("state",),
       rarity=4, crowd=1.8, earth=-3200, effect="records: cohesion lasts, reach up"),
     T("bureaucracy", "bureaucracy", "rule through scribes and officials", "rule", ("writing",),
-      needs=("state",), finds=("kingdom",), rarity=5, crowd=1.0, earth=-2500,
+      needs=("kingdom", "towns"), rarity=5, crowd=1.0, earth=-2500,
       effect="overextension from a larger size"),
     T("law", "written law", "write down their laws", "rule", ("writing",), needs=("state",),
       finds=("kingdom",), rarity=15, crowd=0.8, earth=-1800, effect="rebellions rarer"),
@@ -185,19 +185,19 @@ TECHS = (
     # ---- the ladder of rule (states.py): each lets a state hold more people before size
     # breaks it. Provinces under appointed governors (Assyria ~850 BCE, Persia's satrapies).
     T("provinces", "provinces and governors", "rule through provinces and governors", "rule",
-      ("bureaucracy",), needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-850,
+      ("bureaucracy",), needs=("kingdom", "towns"), rarity=15, crowd=1.0, earth=-850,
       effect="a state holds more people"),
     # Registers of people and land for tax and levies (Persia, Qin, Rome's census).
     T("census", "census and land registers", "count their people and register their land", "rule",
-      ("bureaucracy", "counting"), needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-500,
+      ("bureaucracy", "counting"), needs=("kingdom", "towns"), rarity=15, crowd=1.0, earth=-500,
       effect="a state holds more people"),
     # Royal roads and relays of riders (the Persian royal road, the Chinese post).
     T("post", "royal roads and post", "carry orders by relays of riders", "rule", ("roads", "writing"),
-      needs=("state",), finds=("kingdom",), rarity=15, crowd=1.0, earth=-550,
+      needs=("kingdom", "towns"), rarity=15, crowd=1.0, earth=-550,
       effect="a state holds more people; rule reaches further"),
     # Officials chosen by examination (Han China ~130 BCE, fully under the Sui ~605 CE).
     T("examinations", "examined officials", "choose officials by examination", "rule", ("bureaucracy", "law"),
-      needs=("state",), finds=("kingdom",), rarity=20, crowd=1.0, earth=-130,
+      needs=("kingdom", "towns"), rarity=20, crowd=1.0, earth=-130,
       effect="a state holds more people"),
     # Assemblies of estates - nobles, clergy, towns - that grant the crown its taxes and
     # bind it (the Cortes of Leon 1188, the English parliament, the Hungarian diets): the
@@ -218,7 +218,7 @@ TECHS = (
 # ~3300 BCE, iron ~1300 BCE, manuring ~1150 BCE, the heavy plough ~430 CE, rotation ~890 CE.
 LAG = {"plough": 2500, "terraces": 6000, "canals": 2500, "manuring": 5000, "copper": 300, "bronze": 600,
        "iron": 3000, "wheel": 3000, "riding": 200, "chariot": 400, "sailing": 5000, "roads": 700,
-       "counting": 2000, "writing": 400, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
+       "counting": 1500, "writing": 300, "bureaucracy": 600, "law": 800, "coinage": 2500, "walls": 200,
        "monuments": 2000, "siegecraft": 1000, "armies": 800, "dairying": 1000, "wool": 3000,
        "water_lift": 3000, "heavy_plough": 1800, "rotation": 2000, "double_crop": 1300,
        "raised_fields": 6000, "intercropping": 7000, "seagoing": 2000,

@@ -98,7 +98,9 @@ class SimConfig:
     crop_exchange_km: float = 500.0     # farmers take up crops kept by farmers this near (contact, trade),
     crop_exchange_rate: float = 0.0005  #   at this yearly chance (x how well it grows there),
     crop_exchange_every: int = 100      #   checked this often (years)
-    forager_contact_share: float = 0.0  # foragers within crop_exchange_km of travel take them up at this share of that
+    forager_contact_gap: bool = True    # ... only foragers whom no chain of land where it grows links to its keepers
+                                        #   (beyond the frontier's reach: the Nile across Sinai); 0.58
+    forager_contact_share: float = 0.3  # foragers within crop_exchange_km of travel take them up at this share of that
                                         #   rate x how much better they'd eat (systems/contact.py; deserts tech_desert_travel)
     island_max_share: float = 0.002     # land masses up to this share of the globe (~1M km2) count as islands
     farming_advantage: float = 5.0      # foragers take up farming readily once it would feed this many
@@ -261,6 +263,34 @@ class SimConfig:
     culture_split_years: float = 500.0  # typical wait before an over-wide culture splits
     isolation_split_years: float = 1500.0 # typical wait before a cut-off piece becomes its own culture
     min_culture_cells: int = 6          # smallest cut-off piece that can become a culture
+    # Speech under rule (0.58). A cohesive state with towns and writing pulls its subjects' speech
+    # toward its court's: schools, records, a written standard, soldiers and officials moved
+    # about (one Latin under the empire; Arabic over Coptic in ~600 years; Chinese moving south).
+    # As cohesion fails the pull stops and speech drifts apart again (Vulgar Latin's regional
+    # forms already in the 3rd century; Romance by the 8th).
+    speech_rule: bool = True
+    speech_cohesion_from: float = 0.1   # no pull below this cohesion, full at
+    speech_cohesion_full: float = 0.5
+    speech_converge_years: float = 250.0  # half-life of a kindred subject people's own speech under full pull
+    speech_shift_years: float = 600.0   # ... of a people of another family (also x the rulers' writing, x their
+                                        #   settlers' share up to speech_settlers, at least a fifth)
+    speech_settlers: float = 0.1
+    speech_contact: float = 0.5         # pull x (1 + this) where roads, a navigable river or a town carry contact
+    speech_merge_years: float = 400.0   # half-life of a lesser sister speech beside a greater one under one
+                                        #   cohesive state (dialects merging: Egypt's nomes)
+    # The court's speech: rulers who are few among their subjects take up the subjects' speech over a
+    # few generations (Franks, Normans, Bulgars, Rus, Manchus; Seljuks and Mongols in Persia), the
+    # slower when the rulers write and their subjects don't (Ptolemies kept Greek three centuries).
+    court_shift_share: float = 0.2      # rulers' own people under this share of the realm
+    court_shift_years: float = 150.0    # ... take up its main speech over about this
+    court_shift_literate: float = 0.25  # ... x this when the rulers are the better lettered
+    court_min_people: float = 100_000.0
+    # How far one speech holds together: x (1 + this x the share of its people living on navigable
+    # rivers - boats carry people daily: the Nile), x (1 + this x the pull of cohesive rule on it).
+    culture_river_travel: float = 0.3   # travel effort along a great river for peoples and their speech (open plain 1,
+                                        #   desert 3): families and cultures follow river valleys
+    culture_river_reach: float = 1.5
+    culture_rule_reach: float = 2.0
 
     # ------------------------------------------------------- settlements
     town_min: float = 2000.0            # people in a place to count as a (named) town
@@ -557,6 +587,9 @@ class SimConfig:
     forced_alliance_years: tuple = (30, 80)  # ... for this long
     trade_rights: float = 0.0           # a winner takes this share of a trade-rich loser's tolls (its revenue beyond
     trade_rights_years: float = 50.0    # ... its share of trade), over this many years
+    submit_kin: bool = True             # a whole state submits (or a vassal is absorbed) only to kin - one language
+                                        #   family - or a house married into its own (Castile and Aragon, Poland and
+                                        #   Lithuania, Brittany into France); others become vassals and keep their rulers
     submit_chance: float = 0.15         # ... may submit without war (chance each time rulers decide)
     alliance_threat: float = 3.0        # a neighbour this many times stronger makes states seek allies
     alliance_chance: float = 0.3        # chance a threatened state forms an alliance when it decides
@@ -764,9 +797,15 @@ class SimConfig:
     tech_contact_km: float = 300.0      # people within this distance count as in contact
     tech_pressure_from: float = 0.8     # farming methods are found by farmers above this share of what their land feeds,
     tech_pressure_rate: float = 0.0005  #   each such community (800-px cell) this yearly chance / rarity
+    # Counting and writing answer a need: accounts of food gathered by temples and palaces (Uruk's
+    # tokens, sealed envelopes and tablets; Egypt's labels on royal goods), not sheer numbers -
+    # the Danube's big unranked villages (Trypillia) never wrote. They are found among townspeople
+    # whose food an institution gathers: town size x social ranking x (half, or all in a state).
+    tech_admin_keys: tuple = ("counting", "writing")
+    tech_admin_people: float = 400.0    # ... a weight of 1 per this many such townspeople
     tech_town_boost: float = 3.0        # people near towns find things this much more readily (+)
     tech_local_lag_groups: tuple = ("metals",)  # these mature (tech.LAG) in each place, the clock shared within tech_contact_km
-    tech_local_keys: tuple = ("plough", "manuring", "heavy_plough", "rotation")  # ... and these field methods
+    tech_local_keys: tuple = ("plough", "manuring", "heavy_plough", "rotation", "counting", "writing")  # ... and these field methods, and counting and writing (kept in towns)
     tech_practice_people: float = 300_000.0  # ... by practice: a place gains a year of experience a year with this many
                                         #   people practising the groundwork within tech_contact_km, fewer more slowly
     tech_practice_power: float = 0.5    #   (rate = (people / tech_practice_people) ** this, at most 1); LAG is the
@@ -779,6 +818,11 @@ class SimConfig:
     # 300-400 years from the Frankish heartland to England and Poland).
     tech_heavy_soil: float = 0.3        # heavy soil (farming.heavy) from which the heavy plough pays
     tech_farm_to_farm: tuple = ("heavy_plough",)   # spread only by neighbours (and short sea crossings)
+    # Statecraft passes from state to neighbouring state, not by far contact or trade: Gaul traded
+    # with Greeks and Etruscans for centuries without taking up writing or officials; they came
+    # with a state's own need or with conquest (Rome).
+    tech_state_to_state: tuple = ("writing", "bureaucracy", "law", "provinces", "census", "post",
+                                  "examinations")
     tech_need_floor: float = 0.2        # field methods found where they answer a need (heavy soil for the heavy plough,
                                         #   livestock for manuring and rotation): this share of the chance elsewhere
     tech_iron_tin_need: float = 2.0     # iron found this much more (+) readily by bronze users with no tin of their own

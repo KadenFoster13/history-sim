@@ -1560,6 +1560,15 @@ class Farming(System):
             if f_share > 0:
                 fcand = foragers & ~here & good & ~cand & ~isle
                 keep = here & farms
+                if fcand.any() and keep.any() and cfg.forager_contact_gap:
+                    # Only across a gap: where a chain of land it grows on links them to its
+                    # keepers, farmers carry it there themselves (the frontier).
+                    from scipy.ndimage import label
+                    lab, _ = label(self.suit[i] > 0.3)
+                    linked = np.zeros(int(lab.max()) + 1, bool)
+                    linked[np.unique(lab[keep])] = True
+                    linked[0] = False
+                    fcand &= ~linked[lab]
                 if fcand.any() and keep.any():
                     fcand &= cost_reach(keep, self._contact_cost, radius)
                 else:

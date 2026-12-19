@@ -210,7 +210,7 @@ class Technology(System):
         self.static = {k: v.ravel() for k, v in static.items()}
         from ..tech import bit as _b
         self.hand_bits = np.uint64(0)
-        for k in cfg.tech_farm_to_farm:
+        for k in tuple(cfg.tech_farm_to_farm) + tuple(getattr(cfg, "tech_state_to_state", ())):
             self.hand_bits |= np.uint64(_b(k))
         # Bits of the technologies that need (or are kept by) each need.
         self.need_bits = {n: np.uint64(sum(1 << i for i, t in enumerate(TECHS) if n in t.needs)) for n in NEEDS}
@@ -412,6 +412,14 @@ class Technology(System):
         crowded = (pop[idx] / np.maximum(cap.ravel()[idx], 1e-6) > cfg.tech_pressure_from
                    if cap is not None else np.zeros(len(idx), bool))
         pressed = crowded * float(self.scale) ** 2
+        # Townspeople whose food an institution gathers (tech_admin_keys).
+        size = state.cells.get("settlement")
+        rank = state.cells.get("ranking")
+        if size is not None and rank is not None:
+            towns_here = np.where(size.ravel()[idx] >= cfg.town_min, size.ravel()[idx], 0.0)
+            admin = towns_here * rank.ravel()[idx] * (0.5 + 0.5 * needs["state"]) / cfg.tech_admin_people
+        else:
+            admin = np.zeros(len(idx))
         usable = self._allowed(needs, known, self.find_bits)
         reach = max(1, int(round(cfg.tech_independent_km / self.kpp)))
         share = 2 * max(1, int(round(cfg.tech_contact_km / self.kpp))) + 1
@@ -464,6 +472,11 @@ class Technology(System):
                 if not weight.any():
                     continue
                 hazard = float(weight.sum()) * cfg.tech_pressure_rate / t.rarity     # per year
+            elif t.key in cfg.tech_admin_keys:
+                weight = admin[where] * self._need(state, t, needs, known, idx, where)
+                if not weight.any():
+                    continue
+                hazard = float(weight.sum()) / (t.rarity * cfg.tech_years)      # per year
             else:
                 weight = (base[where] * np.maximum(contact[where], 1e-9) ** t.crowd
                           * self._need(state, t, needs, known, idx, where))

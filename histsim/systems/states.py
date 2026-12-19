@@ -1304,7 +1304,8 @@ class States(System):
                 continue
             # A vassal seated in a land its overlord claims whole is absorbed sooner (the land is one).
             rate = cfg.vassal_integrate * (cfg.unity_integrate if (int(o), int(v)) in self._unity_now else 1.0)
-            if years >= cfg.vassal_integrate_years and over <= 1.0 and not self._sea_only((min(o, int(v)), max(o, int(v)))) and \
+            if years >= cfg.vassal_integrate_years and over <= 1.0 and not self._sea_only((min(o, int(v)), max(o, int(v)))) \
+                    and self._kin(state, o, int(v)) and \
                     self.rng.random() < 1 - np.exp(-rate * cfg.admin_years / 100):
                 mask = own == v
                 own[mask] = o
@@ -2333,7 +2334,7 @@ class States(System):
                 if action == "war" and pair not in self.pair_war:
                     self._declare(state, sid, target, self.ai.aims.get(target, "conquest"))
                 elif action == "annex" and pair not in self.pair_war:
-                    if self._sea_only(pair):
+                    if self._sea_only(pair) or not self._kin(state, sid, target):
                         self._make_vassal(state, target, sid, "submits")
                     else:
                         self._submit(state, target, sid)
@@ -2701,6 +2702,21 @@ class States(System):
             return np.ones(len(sids))
         ok = sids < len(f)
         return np.where(ok, f[np.where(ok, sids, 0)], 0.0)
+
+    def _kin(self, state, a, b):
+        """May `b` be taken in whole by `a` without war: one language family, or ruling houses
+        married (submit_kin; always True when that is off)."""
+        if not state.config.submit_kin:
+            return True
+        records = state.tables["states"]
+        cultures = state.tables.get("cultures") or []
+        def fam(s):
+            c = records[s]["culture"] if records[s] else 0
+            return cultures[c]["family"] if c and c < len(cultures) and cultures[c] else -s
+        if fam(a) == fam(b):
+            return True
+        rulers = state.tables.get("rulers_system")
+        return bool(rulers is not None and rulers.married(a, b, state.year))
 
     def _sea_only(self, pair):
         """True if two states touch only across the sea (no land border at the last count)."""

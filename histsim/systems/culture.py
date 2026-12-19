@@ -76,6 +76,12 @@ class Cultures(System):
         slope = shelf.fill(world.slope_m_per_km.astype(np.float32), world)
         noise = np.exp(1.1 * fbm(Perlin3(world.cfg.seed * 7919 + state.seed * 131 + 4242), world.grid.xyz, 9, 5))
         cost = (travel * (1 + slope / 10) * noise).astype(np.float64)
+        # Great rivers carry people, goods and speech along them, whatever the land beside
+        # (the Nile through the desert): one people along a valley, not two (culture_river_travel).
+        if cfg.culture_river_travel > 0:
+            from worldgen.hydrology import cell_river_flow
+            boats = (cell_river_flow(world) > cfg.river_travel_flow) & ~world.ocean
+            cost = np.where(boats, np.minimum(cost, cfg.culture_river_travel), cost)
         ever_land = land_now(world, cfg.glacial_sea_level_m) | (~world.ocean & ~world.lake)
         self.graph, self.edges = cell_graph(world, cost, ever_land)
 
@@ -275,6 +281,8 @@ class Cultures(System):
         if (state.year - getattr(self, "_last_check", -10 ** 9)) >= cfg.culture_check_years:
             years = state.year - getattr(self, "_last_check", state.year)
             self._last_check = state.year
+            if years > 0 and cfg.speech_rule:
+                self._rule(state, years)
             self._splits(state)
             if years > 0:
                 self._drift_traits(state, years)
@@ -337,6 +345,15 @@ class Cultures(System):
         np.maximum.at(reach, cult[idx], dist)
         herders = np.bincount(cult, weights=np.where(mode == HERDING, pop, 0), minlength=n_ids)
         limit = cfg.culture_radius_km * (1 + herders / np.maximum(people, 1e-9))
+        if cfg.speech_rule:
+            hold = getattr(self, "_hold_cells", None)
+            river = getattr(self, "_river_cells", None)
+            if river is not None:
+                on = np.bincount(cult, weights=pop * river, minlength=n_ids)
+                limit = limit * (1 + cfg.culture_river_reach * on / np.maximum(people, 1e-9))
+            if hold is not None:
+                held = np.bincount(cult, weights=pop * hold, minlength=n_ids)
+                limit = limit * (1 + cfg.culture_rule_reach * held / np.maximum(people, 1e-9))
         p_split = 1 - np.exp(-cfg.culture_check_years / cfg.culture_split_years)
         wide = np.flatnonzero((reach > limit) & (counts >= cells_for(6, self.scale)))
         for cid in wide:
@@ -368,6 +385,116 @@ class Cultures(System):
             if self.rng.random() < p_iso:
                 cells = idx[inverse == k]
                 self._break_away(state, int(piece_cult[k]), cells, pop)
+
+    def _rule(self, state, years):
+        """Speech under rule: the court's speech may shift to its subjects'; cohesive, lettered
+        states pull subject speech toward the court's; sister speeches merge (speech_* config)."""
+        cfg = state.config
+        polity = state.tables.get("polity")
+        own_l = state.cells.get("state")
+        self._hold_cells = self._river_cells = None
+        if polity is None or own_l is None:
+            return
+        n = len(polity.records)
+        if len(polity.ruler_culture) < n or len(polity.cohesion) < n:
+            return
+        from ..tech import bit
+        cult = state.cells["culture"].ravel()
+        pop = state.cells["population"].ravel().astype(np.float64)
+        own = own_l.ravel().astype(np.int64)
+        records = state.tables["cultures"]
+        fam = np.array([r["family"] if r else -1 for r in records], np.int64)
+        rc = polity.ruler_culture
+        tech = state.cells.get("tech")
+        writing = ((tech.ravel() & np.uint64(bit("writing"))) != 0) if tech is not None else np.zeros(self.n, bool)
+        roads = ((tech.ravel() & np.uint64(bit("roads"))) != 0) if tech is not None else np.zeros(self.n, bool)
+        rs = getattr(polity, "river_side", None)
+        river = (rs.ravel() > 0) if rs is not None else np.zeros(self.n, bool)
+        size = state.cells.get("settlement")
+        town = (size.ravel() >= cfg.town_min) if size is not None else np.zeros(self.n, bool)
+        religion = state.tables.get("religion")
+        cell_faith = state.cells.get("faith")
+        coh = np.clip((polity.cohesion[:n] - cfg.speech_cohesion_from)
+                      / max(cfg.speech_cohesion_full - cfg.speech_cohesion_from, 1e-9), 0, 1)
+        coh[0] = 0
+        m = (own > 0) & (own < n) & (cult > 0) & (pop > 0)
+        K = np.int64(len(records) + 1)
+        key = own[m] * K + cult[m]
+        uniq, inv = np.unique(key, return_inverse=True)
+        w = np.bincount(inv, weights=pop[m])
+        wl = np.bincount(inv, weights=pop[m] * writing[m])
+        s_of, c_of = uniq // K, uniq % K
+        tot = np.bincount(own[m], weights=pop[m], minlength=n)[:n]
+        lookup = {(int(s), int(c)): i for i, (s, c) in enumerate(zip(s_of, c_of))}
+        # The court's speech.
+        order = np.lexsort((-w, s_of))
+        first = np.ones(len(order), bool)
+        first[1:] = s_of[order][1:] != s_of[order][:-1]
+        for i in order[first]:
+            s, maj = int(s_of[i]), int(c_of[i])
+            r = int(rc[s])
+            if tot[s] < cfg.court_min_people or maj == r or not polity.records[s] or polity.records[s]["ended"] is not None:
+                continue
+            j = lookup.get((s, r))
+            share = w[j] / tot[s] if j is not None else 0.0
+            if share >= cfg.court_shift_share:
+                continue
+            lit_r = wl[j] / max(w[j], 1e-9) if j is not None else 0.0
+            lit_m = wl[i] / max(w[i], 1e-9)
+            f = 1.0 if lit_m >= lit_r - 0.1 else cfg.court_shift_literate
+            if religion is not None and len(religion.culture_faith) > maj and len(religion.state_faith) > s \
+                    and religion.culture_faith[maj] == religion.state_faith[s] and religion.state_faith[s] > 0:
+                f *= 1 + cfg.faith_assimilation
+            if self.rng.random() < 1 - np.exp(-years * f / cfg.court_shift_years):
+                old = records[r]["name"] if r and records[r] else None
+                rc[s] = maj
+                polity.records[s]["culture"] = maj
+                polity._rec_version += 1
+                if tot[s] >= 1e6 and old:
+                    state.event("culture", f"The court of the {polity.records[s]['title']} has taken up the speech "
+                                           f"of the {records[maj]['name']}, leaving that of the {old}.",
+                                state_id=s, culture=maj)
+        # Pull toward the court's speech.
+        r_cell = np.where(own < n, rc[np.minimum(own, n - 1)], 0)
+        r_cell = np.where(own > 0, r_cell, 0)
+        r_share = np.zeros(n); r_lit = np.zeros(n)
+        for s in np.flatnonzero(tot > 0):
+            j = lookup.get((int(s), int(rc[s])))
+            if j is not None:
+                r_share[s] = w[j] / tot[s]
+                r_lit[s] = wl[j] / max(w[j], 1e-9)
+        sc = np.minimum(own, n - 1)
+        pull = np.where(own > 0, coh[sc], 0.0) * (0.25 + 0.75 * writing) * (1 + cfg.speech_contact * (roads | river | town))
+        self._hold_cells = pull * (own > 0)
+        self._river_cells = river.astype(np.float64)
+        subj = m & (r_cell > 0) & (cult != r_cell)
+        if subj.any():
+            same = fam[cult] == fam[np.minimum(r_cell, len(fam) - 1)]
+            half = np.where(same, cfg.speech_converge_years, cfg.speech_shift_years)
+            f = np.where(same, 1.0, np.clip(r_share[sc] / cfg.speech_settlers, 0.2, 1.0) * (0.3 + 0.7 * r_lit[sc]))
+            if religion is not None and cell_faith is not None and len(religion.state_faith) >= n:
+                sf = religion.state_faith[sc]
+                f = f * np.where((sf > 0) & (cell_faith.ravel() == sf), 1 + cfg.faith_assimilation, 1.0)
+            rate = np.log(2) / half * pull * f
+            flip = subj & (self.rng.random(self.n) < 1 - np.exp(-rate * years))
+            cult[flip] = r_cell[flip]
+        # Sister speeches merge: under one cohesive state, a lesser speech beside a greater one of
+        # its family (not the court's: that pull is above).
+        big = {}
+        for s, c, ww in zip(s_of, c_of, w):
+            k = (int(s), int(fam[c]))
+            if ww > big.get(k, (0, 0.0))[1]:
+                big[k] = (int(c), float(ww))
+        sis = m & (cult != r_cell)
+        if sis.any():
+            cells = np.flatnonzero(sis)
+            target = np.array([big.get((int(own[x]), int(fam[cult[x]])), (0, 0))[0] for x in cells], np.int64)
+            ok = (target > 0) & (target != cult[cells])
+            cells, target = cells[ok], target[ok]
+            if len(cells):
+                rate = np.log(2) / cfg.speech_merge_years * pull[cells]
+                go = self.rng.random(len(cells)) < 1 - np.exp(-rate * years)
+                cult[cells[go]] = target[go]
 
     def _split_wide(self, state, cid, cells, dist, pop):
         core = cells[np.argmin(dist)]

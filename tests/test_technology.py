@@ -100,7 +100,8 @@ class ExperienceTests(unittest.TestCase):
         system = st.tables["technology"]
         self.assertIn(INDEX["iron"], system.xp)
         self.assertIn(INDEX["heavy_plough"], system.xp)
-        self.assertNotIn(INDEX["writing"], system.xp)        # ideas keep the world clock
+        self.assertIn(INDEX["writing"], system.xp)           # 0.58: kept by practice in towns
+        self.assertNotIn(INDEX["law"], system.xp)            # other ideas keep the world clock
         i = INDEX["iron"]
         xp = system.xp[i]
         peopled = st.cells["population"].ravel() > 0
