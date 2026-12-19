@@ -746,12 +746,61 @@ class Farming(System):
         # Herds graze flood-watered valleys too (cattle, sheep and goats along the Nile and
         # the Euphrates, where it hardly rains), though not canal-watered fields.
         pasture = self.suit_watered * flood[None]
+        self._pasture = pasture
         self.suit = np.where(self.is_crop[:, None, None], np.maximum(self.suit_dry, watered),
                              np.maximum(self.suit_dry, pasture))
         self.can_tame = self.world_native & (self.suit > 0)    # where each species could be tamed
         arable = np.maximum(self.arable_dry, self.arable_watered * water)
         self.arable_eff = arable.astype(np.float32)
         self.arable = (0.25 + 0.75 * arable).astype(np.float32)
+
+    def _green(self, state):
+        """Herds' range follows the rains: where the early-Holocene monsoon greens a desert,
+        cattle, sheep and goats can graze (the green Sahara's herders, ~7000-4000 BCE); as it
+        fails they lose it again and follow the rains south (to the Sahel, East Africa, the Nile)."""
+        climate = state.climate
+        extra = getattr(climate, "extra_rain_mm", None) if climate is not None else None
+        if extra is None:
+            return
+        world = state.world
+        if getattr(self, "_green_gain", None) is None:
+            import copy
+            from worldgen import BIOME_ID as B
+            from worldgen.climate_history import MONSOON_PEAK_MM, MONSOON_LAT, MONSOON_WIDTH
+            from worldgen.nature import species_suitability
+            lat = np.asarray(world.grid.lat, np.float32)
+            band = np.where(world.ocean, 0.0, MONSOON_PEAK_MM * np.exp(-((lat - MONSOON_LAT) / MONSOON_WIDTH) ** 2))
+            g = copy.copy(world)
+            g.precip_mm = (world.precip_mm + band).astype(np.float32)
+            biome = world.biome.copy()
+            dry = biome == B["Desert"]
+            hot = world.temperature_c > 20
+            biome[dry & (g.precip_mm >= 150)] = B["Scrubland"]
+            biome[dry & (g.precip_mm >= 300)] = np.where(hot, B["Savanna"], B["Grassland"])[dry & (g.precip_mm >= 300)]
+            g.biome = biome
+            green = species_suitability(g)
+            today = species_suitability(world)
+            land = ~world.ocean & ~world.lake
+            gain = np.clip(green - today, 0, None)
+            gain[self.is_crop] = 0
+            for i, sp in enumerate(SPECIES):
+                if sp.key in TSETSE_SENSITIVE:
+                    gain[i][world.tsetse > state.config.tsetse_block] = 0
+            gain[:, ~land] = 0
+            self._green_gain = gain.astype(np.float32)
+            self._dry_base = self.suit_dry.copy()
+            self._green_m = 0.0
+            self._animals = np.flatnonzero(~self.is_crop)
+        m = float(np.max(extra)) / 400.0
+        if abs(m - self._green_m) < 0.02:
+            return
+        self._green_m = m
+        a = self._animals
+        self.suit_dry[a] = self._dry_base[a] + m * self._green_gain[a]
+        suit = self.suit.copy()
+        pasture = getattr(self, "_pasture", None)
+        suit[a] = self.suit_dry[a] if pasture is None else np.maximum(self.suit_dry[a], pasture[a])
+        self.suit = suit
 
     def has(self, state, i):
         return (state.cells["tamed"] & np.uint32(1 << i)) != 0
@@ -1354,6 +1403,8 @@ class Farming(System):
         # Who can keep a wild animal long enough to tame it (see KEEPERS).
         keepers = {"farmers": (tamed & crop_bits) != 0, "herders": (tamed & animal_bits) != 0}
 
+        if cfg.green_sahara_herds:
+            self._green(state)
         self._intensify(state)
         self._clear_forest(state)
         self._build_paddies(state)

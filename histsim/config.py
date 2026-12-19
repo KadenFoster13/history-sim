@@ -98,6 +98,9 @@ class SimConfig:
     crop_exchange_km: float = 500.0     # farmers take up crops kept by farmers this near (contact, trade),
     crop_exchange_rate: float = 0.0005  #   at this yearly chance (x how well it grows there),
     crop_exchange_every: int = 100      #   checked this often (years)
+    green_sahara_herds: bool = True     # herds can live where the early-Holocene monsoon greens the desert (0.59):
+                                        #   cattle, sheep and goats across the Sahara ~7000-4000 BCE, south with
+                                        #   the drying rains to the Sahel and East Africa (the Pastoral Neolithic)
     forager_contact_gap: bool = True    # ... only foragers whom no chain of land where it grows links to its keepers
                                         #   (beyond the frontier's reach: the Nile across Sinai); 0.58
     forager_contact_share: float = 0.3  # foragers within crop_exchange_km of travel take them up at this share of that
