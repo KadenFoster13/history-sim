@@ -8,20 +8,33 @@ A historical simulator built on worlds from the separate
 - **worldgen**: everything physical (terrain, climate, biomes, lakes, rivers).
 - **history-sim**: everything human (people, settlements, borders, crossings, ports, history).
 
-The simulator is written against **worldgen 1.13.3**: the world data it reads is listed
+The simulator is written against **worldgen 1.22.0**: the world data it reads is listed
 in worldgen's DATA.md, and `main.py` checks the data version when it starts.
 
 ## Setup
 
-Needs Python 3.10 or newer and git.
+Needs Python 3.10 or newer (written and tested on 3.11, 64-bit) and git.
 
 ```
+git clone https://github.com/KadenFoster13/history-sim.git
+cd history-sim
 python -m venv venv
 venv\Scripts\activate            (Windows)   or   source venv/bin/activate   (macOS/Linux)
 pip install -r requirements.txt
 ```
 
-This installs worldgen 1.13.3 straight from GitHub.
+This installs worldgen 1.22.0 straight from GitHub. If Windows PowerShell refuses to run
+`activate`, skip it and write `venv\Scripts\python` in place of `python` (and
+`venv\Scripts\python -m pip` in place of `pip`).
+
+Then watch Earth's history live:
+
+```
+python -m histsim watch --world 0 --seed 1
+```
+
+The first start takes a few minutes: it makes the world and compiles the simulator's code.
+Both are kept, so later starts are much quicker.
 
 ### Working on both projects at once
 

@@ -1186,6 +1186,37 @@ unprovoked conquest (an aggressive war with no claim, taking much land) lowers r
 little (built with reputation but off until coalitions); a state in low standing finds its
 vassals breaking free more readily and small neighbours less willing to submit to it.
 
+### Later: folk movements into weakened states (noted 2026-12-21)
+
+Agreed 2026-12-21: do this after the empire work (the empire's tax, built institutions and
+know-how kept by a working state). Today the only mass migration is herders in a great
+drought, who take farmland at once as a new state, and everyday drift moves numbers but not
+peoples. The peoples who settled the Western Roman Empire were mostly farmers (Goths, Franks,
+Burgundians, Saxons, Lombards), came over generations, lived inside the empire first as
+federates (the Visigoths in Thrace in 382, the Franks in Toxandria in the 350s, the
+Burgundians around Geneva in 443), and became kingdoms only when it failed; the Anglo-Saxons
+settled Britain over ~150 years as many small groups, the language changing valley by valley
+before any kingdom.
+
+1. **Who moves.** Any people, farmers or herders, in a band along a state's border, given a
+   push (crowding over their land, a surging power within ~1000 km behind them, a great
+   drought) and a pull (the neighbour's cohesion below ~0.3, its land below ~0.7 of what it
+   feeds after plague or war, or war on that frontier). 10-30% of that people move up to
+   ~600 km.
+2. **Federates.** A state still able to (cohesion above ~0.2) settles them on its emptiest
+   frontier land as a subject people with their own culture: they add to its armies but strain
+   its cohesion as a foreign share. Recorded as a group (people, state, year).
+3. **Conquest kingdoms.** A collapsing state or a stateless frontier is taken as a new state at
+   once (today's great migrations).
+4. **Settlers.** Thin or stateless land is settled without a state, the incomers' language
+   spreading cell by cell.
+5. **Breakaways.** When a host state collapses its federates' lands become successor kingdoms
+   first, ruled by them; federates also revolt like vassals, more as the host's cohesion falls.
+6. The drought-driven herder migrations become one case of this.
+
+Check: western Eurasia saw ~1-3 large movements per century 0-1300 (Goths, Vandals, Franks,
+Saxons, Lombards, Slavs, Avars, Bulgars, Magyars, Turks; the Vikings by sea).
+
 ### Later: Earth's lessons for generated worlds (noted 2026-12-01)
 Calibrating Earth added things every world now has: the early-Holocene monsoon (green
 Sahara), the 8.2 ka and 4.2 ka events, frost-tender crops, slower-taming tropical
@@ -1482,6 +1513,7 @@ Each phase ends with something to run, watch and graph.
 
 | Date | Decision |
 |---|---|
+| 2026-12-22 | Repeatable runs, overseas settlements, install (histsim 0.59.1). States founded since the last summary (by migrations) were past the end of the arrays `_absorb` gives its compiled kernel, which read stray memory: the same seeds could give different histories. The arrays now cover every state, and a new state takes in no villages until it is counted. Four seeds of 0.59.0 came out identical with and without the fix, so calibration stands. `_sea_settle` credited such a state's overseas settlements to another state; it now settles none until counted. `requirements.txt` installs worldgen 1.22.0 (it still had 1.13.3, so a fresh install ran on an older Earth). |
 | 2026-12-07 | Crops moved poleward pay per hour of day length (histsim 0.35.0). Southern Africa was farmed late: by 1300 Zambia and Malawi 14% farmed (reached in 6 of 12 seeds), Zimbabwe 0, the Limpopo and Natal 0 (Earth's Bantu farmers ~200-450 CE). Traced in seed 7: Tanzania 75% farmed, Zambia 3%; sorghum, pulses and tree crops arrived feeding 0.5-0.85x foraging, because `latitude_adaptation` charged 0.08 of a crop's breeding per degree poleward even within the tropics, where days barely change (longest day 12.0 h at the equator, 12.9 at 15, 14.8 at 40, 16.2 at 50). Now 0.75 per hour the longest day grows (`longest_day_hours`): ~0.05 a degree in the tropics, 0.08 at 40, 0.13 at 50, 0.18 at 55. Twelve seeds: Zambia/Malawi 94% farmed at 1300 (9/12 seeds), Zimbabwe 55%, Angola 94%; the Limpopo 5% and Natal 1% (sorghum's short-day breeding past 23 S and the highveld's sod still hold them; Iron Age farmers kept to the Limpopo valley and the Natal coast). 1300: 1.61x, 6/13, 390M (was 1.57x, 6/13, 374M): Sub-Saharan Africa 0.87 -> 1.09x, Russia 2.52 -> 3.00x. Russia traced: seed noise (6 seeds up, 6 down, mean +3.1M, se ~3M), from the steppe's farm-or-herd race; its real excess is farming on the Pontic steppe (96% of its people) and a central forest 2-3x too dense |
 | 2026-12-07 | Riding found by herders; steppe raids carry far over open land; raided farmland doesn't intensify (histsim 0.36.0). Russia was 3.0-3.6x at 1300, bimodal by seed: the Pontic steppe stayed pasture only if mounted herders came before the plough. Riding was found by horse-keeping farmers (Silesia, Poland), cut off from the steppe; now `riding` needs herders (`finds=("herders",)`), as at Botai and the Pontic-Caspian steppe. Then traced seed 18: the Kazakh steppe herder-held in every seed, but more than `raid_km` (300) from the Pontic farmers, who were never raided (raid factor 1.00) and intensified to 14-20/km2, past what an 85% raid could overturn. Harvest risk considered and dropped: the Pontic steppe has ~470 mm, above Earth's ~400 mm farm-herd line, and was farmed whenever held (Greek colonies, Chernyakhov, Russia after 1700). Now raid pressure carries on along open land (`steppe_reach_km` 1500: fades by e over that on grassland, x openness^2 elsewhere, stopped by sea), and raided farmland gains less intensity and slips back (half-life `intensity_decay_years`) in proportion to raid pressure. Twelve seeds, 1300: 1.57x, 5/13, 376M (was 1.64x, 6/13, 400M with riding alone): Russia 3.57 -> 1.63x; Pontic steppe 5.3 -> 1.3M (HYDE 1.0), Ukraine forest-steppe 7.7 -> 3.5 (1.45), Volga/Don 4.2 -> 1.7 (0.47), Romania 4.3 -> 2.0 (1.8), Hungary 5.0 -> 3.5 (3.35), Poland 5.6 -> 4.1 (4.7), Balkans 9.2 -> 6.4 (5.35). Europe (W+C) 0.92 -> 0.81x: the east's excess had hidden France (13.6 vs 18.4M), Italy (6.1 vs 12.8) and Germany (8.4 vs 12.0). Middle East 0.72 -> 0.62x (Anatolia 8.4 -> 7.3, Caucasus 1.1 -> 0.8). Russia's remaining excess is the northern forest (Baltic/Belarus 5.1 vs 1.2M, north Russia 3.4 vs 2.1) |
 | 2026-12-07 | Land quality leaves out the steep share; riding rarity 2 (histsim 0.37.0). The Middle East was 0.62x at 1300: Levant coast 0.29x, Caspian shore 0.28x, Caucasus 0.43x, central Anatolia 0.61x (Iraq 1.55x, the Nile 1.06x). Traced in seed 8: base yields and methods as Europe's, raids slight, but the intensification ceiling 8.5x on the Levant coast, 9.7x in central Anatolia, 6.1x on the Caspian shore, against ~24x in France and Germany: the ceiling's land quality is (arable / 0.6)^2, and worldgen's arable already counts slope twice (fertility x (1 - slope/80), x (1 - slope/60)), so with squaring and the steep-slope factor hill country paid for slope ~4 times. Arable share is how much of a cell is farmed, not how good its fields are: now `_quality_arable` divides the arable share by (1 - slope / `quality_slope_km` 60) (0.2 floor). Tried on paper and dropped: quality from soil fertility x rain (Middle East +11%, but South America +16%, SE Asia +15%, North Africa -22%). Twelve seeds: 1.52x, 8/13, 405M; Middle East 0.77x, Europe 0.92x, Japan+Korea 0.98x, Mesoamerica 0.39x. Russia rose to 2.55x: riding was found late or never in 4 seeds (seed 7 never; 13 in 1050 CE, with horse-keeping herders since -4000), since 0.36.0 left only the steppe's 1-2M herders to find it at rarity 4. Rarity 1: found -5910 to -3360 in every seed (median ~-4850; Earth ~-3500), 1.50x, 5/13, Russia 1.63x, but early riders cost the Caucasus, Iran, Central Asia and Iberia (Middle East 0.69x, Europe 0.85x). Rarity 2 (kept): -5730 to -3360 (median ~-4250), 1.49x, 6/13, 390M; Russia 1.69x (Pontic 1.33M vs HYDE 0.98), Europe 0.89x, Middle East 0.70x (Levant/Syria 1.2 vs 2.8M, Iran 1.75 vs 3.3, Caucasus 1.0 vs 1.8, Central Asia oases 1.25 vs 2.3: thin Levant hill country, no qanats on the Iran plateau). First riders mostly in Anatolia, the Caucasus or western Iran, not the steppe: horses are tamed ~-5000 (Earth ~-3500) |

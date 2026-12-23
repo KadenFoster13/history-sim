@@ -1,5 +1,7 @@
 """Checks for phase 3: states, war, peace and breakup. Run: python -m unittest discover tests"""
+import copy
 import unittest
+from unittest import mock
 
 import numpy as np
 import worldgen
@@ -56,6 +58,73 @@ class StateTests(unittest.TestCase):
             if war["ended"] is not None:
                 self.assertIn(war["outcome"], ("attacker", "defender", "stalemate"))
                 self.assertGreaterEqual(war["ended"], war["started"])
+
+    def test_absorbing_covers_states_just_founded(self):
+        """A state founded on another's land since the last summary (a migration) must be inside
+        the per-state arrays the compiled kernel reads: past their end it reads stray memory,
+        and the same seeds stop giving the same history."""
+        from histsim.systems import states as module
+        sim = copy.deepcopy(SIM, {id(WORLD): WORLD})
+        state, polity = sim.state, sim.state.tables["polity"]
+        own, pop = state.cells["state"], state.cells["population"]
+        polity._summary(state)
+        # Two neighbouring cells of one state: one becomes the new state, the other stateless.
+        east = np.roll(own, -1, 1)
+        seats = [polity.records[s]["capital"] for s in polity.alive_ids()]
+        pair = (own > 0) & (east == own) & (polity.local > 0)
+        pair.flat[seats] = False
+        r, c = np.argwhere(pair)[0]
+        self.assertGreater(pop[r, c], 0)
+        sid = polity._found(state, int(r * own.shape[1] + c), 0, cells=np.array([r * own.shape[1] + c]))
+        for y, x in ((r, (c + 1) % own.shape[1]), (r, c - 1), (r - 1, c), (r + 1, c)):
+            if pop[y, x] > 0:
+                own[y, x] = 0
+        self.assertGreaterEqual(sid, len(polity.cell_count))      # not in any summary yet
+        polity._refresh_new(state)
+        seen = {}
+        kernel = module._absorb_kernel
+
+        def spy(*args):
+            kernel(*args)
+            seen.update(own=args[0].copy(), expanding=args[5], room=args[6], owner=args[-2], chance=args[-1])
+
+        with mock.patch.object(module, "_absorb_kernel", spy):
+            polity._absorb(state)
+        self.assertGreater(len(seen["expanding"]), seen["own"].max())
+        self.assertGreater(len(seen["room"]), seen["own"].max())
+        new = seen["owner"] == sid
+        self.assertTrue(new.any())                                # it is some village's strongest neighbour,
+        self.assertEqual(seen["chance"][new].max(), 0)            # but takes nothing before it is counted
+
+    def test_overseas_settlements_go_to_their_own_founder(self):
+        """A coast across the water from a state founded since the last summary must not be
+        settled in another state's name; once the state is counted, it settles it itself."""
+        sim = copy.deepcopy(SIM, {id(WORLD): WORLD})
+        state, polity = sim.state, sim.state.tables["polity"]
+        own, pop = state.cells["state"], state.cells["population"]
+        polity._summary(state)
+        seats = [polity.records[s]["capital"] for s in polity.alive_ids()]
+        port = polity.coast & (own > 0) & (pop > 0)
+        port.flat[seats] = False
+        home = int(np.flatnonzero(port)[0])
+        shore = np.flatnonzero(polity.coast & (pop > 0))
+        shore = int(shore[shore != home][-1])
+        # The last state counted lives by the sea: the one that would wrongly get the coast.
+        last = np.flatnonzero(port)
+        own.flat[int(last[(last != home) & (last != shore)][0])] = len(polity.people) - 1
+        own.flat[shore] = 0
+        sid = polity._found(state, home, 0, cells=np.array([home]))
+        own.flat[shore] = 0
+        self.assertGreaterEqual(sid, len(polity.people))          # not in any summary yet
+        polity._sea_free = np.array([[shore, home]])
+        polity._creep = lambda state: np.full(own.shape, state.config.creep_pace)
+        state.config = copy.copy(state.config)
+        object.__setattr__(state.config, "sea_settle_rate", 1e9)  # certain, wherever it may happen
+        polity._sea_settle(state)
+        self.assertEqual(own.flat[shore], 0)
+        polity._summary(state)
+        polity._sea_settle(state)
+        self.assertEqual(own.flat[shore], sid)
 
     def test_ended_states_hold_nothing(self):
         own = SIM.state.cells["state"]

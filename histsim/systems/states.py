@@ -1187,7 +1187,11 @@ class States(System):
         # - borders fill in rather than reach out: a village half surrounded by a state joins
         #   readily, one at the tip of a thin finger hardly at all (no stringy borders); a
         #   state of a few cells grows outward all round (it has no borders to fill in yet).
-        n = len(self.cell_count)
+        # The kernel looks these up by state id without checking bounds, so they must cover every
+        # state, including those founded since the last _summary (by migrations): too short, and
+        # it reads whatever lies in memory after them, which differs from run to run. Such new
+        # states are not counted yet, so they take in no land until the next summary (room 0).
+        n, counted = len(self.records), len(self.cell_count)
         expanding = self._expanding(np.arange(n)).astype(np.float64)
         creep = self._creep(state)
         best_owner = np.zeros_like(own)
@@ -1198,8 +1202,8 @@ class States(System):
         resistance = cfg.absorb_resistance * (1 - cfg.rank_absorb * state.cells["ranking"])
         # A chief takes in only as many villages as he can hold (`hold_chief`): beyond that a
         # chiefdom grows only by war, as paramount chiefdoms did (Carneiro).
-        room = np.ones(n)
-        chief = self.chief[:n] if len(self.chief) >= n else np.zeros(n, bool)
+        room = np.zeros(n)
+        chief = self.chief[:counted] if len(self.chief) >= counted else np.zeros(counted, bool)
         span = np.array([cfg.hold_nomad if (s < len(self.records) and self.records[s] is not None
                                             and self.records[s].get("nomadic")) else cfg.hold_chief
                          for s in range(len(chief))])
@@ -2803,14 +2807,15 @@ class States(System):
         flat = own.ravel()
         pop = state.cells["population"].ravel()
         v, s = f[:, 0], flat[f[:, 1]]
-        ok = (flat[v] == 0) & (pop[v] > 0) & (s > 0)
+        n = len(self.people)
+        # A state founded since the last _summary isn't counted yet, so what it lives by isn't
+        # known: it settles nothing until it is (as in _absorb).
+        ok = (flat[v] == 0) & (pop[v] > 0) & (s > 0) & (s < n)
         if not ok.any():
             return
         v, s = v[ok], s[ok]
-        n = len(self.people)
         coastal = np.bincount(flat[self.coast.ravel()], weights=pop[self.coast.ravel()], minlength=n)[:n]
         share = np.clip(2 * coastal / np.maximum(self.people[:n], 1.0), 0, 1)
-        s = np.minimum(s, n - 1)
         worth = np.clip(self._creep(state).ravel()[v] / max(cfg.creep_pace, 1e-9), 0, 1)
         prob = 1 - np.exp(-cfg.sea_settle_rate * worth * share[s] * self.every / rounds)
         best = np.zeros(self.n); who = np.zeros(self.n, np.int64)
