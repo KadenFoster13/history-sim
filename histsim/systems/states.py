@@ -1149,7 +1149,12 @@ class States(System):
         namer = state.tables.get("naming")
         lang = namer.language_of(state, culture) if namer is not None and culture else None
         cultures = state.tables.get("cultures") or []
-        taken = {s["name"] for s in state.tables["states"][1:] if s}
+        records = state.tables["states"]     # (a state keeps its name, so only new ones are added)
+        if getattr(self, "_taken_of", None) is not records:
+            self._taken_of, self._taken, self._taken_seen = records, set(), 1
+        self._taken.update(s["name"] for s in records[self._taken_seen:] if s)
+        self._taken_seen = len(records)
+        taken = self._taken
         rng = self.name_rng
         for attempt in range(12):
             pick = rng.random()
@@ -3331,8 +3336,17 @@ class States(System):
 
     # ------------------------------------------------------------- helpers
     def alive_ids(self):
+        """Ids of the states that haven't ended, in order. A state never comes back once ended,
+        so only those alive at the last call, and the ones founded since, are looked at."""
         recs = self.records
-        return (s for s in range(1, len(recs)) if recs[s] is not None and recs[s]["ended"] is None)
+        seen, live = getattr(self, "_live", (1, ()))
+        if seen > len(recs) or getattr(self, "_live_of", None) is not recs:
+            seen, live = 1, ()
+            self._live_of = recs
+        live = [s for s in live if recs[s]["ended"] is None]
+        live += [s for s in range(seen, len(recs)) if recs[s] is not None and recs[s]["ended"] is None]
+        self._live = (len(recs), live)
+        return (s for s in live if recs[s]["ended"] is None)      # one may end while the caller goes on
 
     def _notable(self, a, b):
         """Worth a line in the chronicle: a big state (in absolute terms and in its world)."""
@@ -3346,17 +3360,20 @@ class States(System):
         pop = state.cells["population"]
         total = max(float(pop.sum()), 1e-9)
         records = state.tables["states"]
-        alive = [s for s in range(1, len(records)) if records[s] and records[s]["ended"] is None
-                 and s < len(self.cell_count) and self.cell_count[s] > 0]
+        alive = [s for s in self.alive_ids() if s < len(self.cell_count) and self.cell_count[s] > 0]
         people = self.people if len(self.people) == len(records) else np.bincount(own.ravel(), weights=pop.ravel(), minlength=len(records))
+        vassals = {}                         # people in each overlord's vassals
+        for v in alive:
+            if v < len(self.overlord) and self.overlord[v] > 0:
+                over = int(self.overlord[v])
+                vassals[over] = vassals.get(over, 0) + people[v]
         state.stats.update({
             "states": len(alive),
             "kingdoms": sum(1 for s in alive if records[s]["kind"] in ("kingdom", "empire")),
             "empires": sum(1 for s in alive if records[s]["kind"] == "empire"),
             "people_in_states": float(pop[own > 0].sum() / total),
             "largest_state_share": float(max((people[s] for s in alive), default=0) / total),
-            "largest_realm_share": float(max((people[s] + sum(people[v] for v in alive if v < len(self.overlord)
-                                                               and self.overlord[v] == s) for s in alive
+            "largest_realm_share": float(max((people[s] + vassals.get(s, 0) for s in alive
                                               if s >= len(self.overlord) or self.overlord[s] == 0), default=0) / total),
             "vassals": int(sum(1 for s in alive if s < len(self.overlord) and self.overlord[s] > 0)),
             "tributaries": sum(1 for p in self.payments if p["kind"] == "tribute"),

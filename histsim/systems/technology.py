@@ -36,6 +36,51 @@ ALL = np.uint64(2 ** 64 - 1)
 SETTLED = 0.15          # farmland this intensive counts as settled farming (as in the viewer)
 
 
+@njit(cache=True)
+def _within_box(knows, reach, cols):
+    """Cells with a True cell within `reach` rows and that row's `cols` columns (longitude wraps)."""
+    h, w = knows.shape
+    last = np.full(w, -10 ** 9)              # per column: the last row above with a True cell
+    column = np.zeros((h, w), np.bool_)      # a True cell within `reach` rows
+    for y in range(h):
+        for x in range(w):
+            if knows[y, x]:
+                last[x] = y
+            column[y, x] = y - last[x] <= reach
+    last[:] = 10 ** 9
+    for y in range(h - 1, -1, -1):
+        for x in range(w):
+            if knows[y, x]:
+                last[x] = y
+            if last[x] - y <= reach:
+                column[y, x] = True
+    out = np.zeros((h, w), np.bool_)
+    for y in range(h):
+        c = cols[y]
+        first = -1
+        for x in range(w):
+            if column[y, x]:
+                first = x
+                break
+        if first < 0:
+            continue
+        if 2 * c + 1 >= w:
+            out[y] = True
+            continue
+        gap = w                                  # columns since the last True one, eastward, round once
+        for k in range(first, first + w):
+            x = k if k < w else k - w
+            gap = 0 if column[y, x] else gap + 1
+            if gap <= c:
+                out[y, x] = True
+        for k in range(first + w, first, -1):    # and westward
+            x = k if k < w else k - w
+            gap = 0 if column[y, x] else gap + 1
+            if gap <= c:
+                out[y, x] = True
+    return out
+
+
 class Technology(System):
     name = "technology"
 
@@ -82,7 +127,6 @@ class Technology(System):
         that many km each way. Cells narrow toward the poles (by cos latitude), so the box
         spans more columns there: 1,500 km is ~37 columns of an 800-wide map at the equator
         but ~58 at 50 N (0.50.1; it had been 37 everywhere, ~960 km east-west at 50 N)."""
-        from scipy.ndimage import maximum_filter1d
         h, w = knows.shape
         cols = self.__dict__.setdefault("_near_cols", {}).get(reach)
         if cols is None:
@@ -90,15 +134,7 @@ class Technology(System):
             top = np.array([lat[max(0, r - reach):r + reach + 1].max() for r in range(h)])
             cols = np.ceil(reach / np.maximum(np.cos(np.radians(top)), 1e-3)).astype(int)
             self._near_cols[reach] = cols
-        v = maximum_filter1d(knows.astype(np.uint8), size=2 * reach + 1, axis=0, mode="nearest")
-        out = np.zeros((h, w), bool)
-        for c in np.unique(cols):
-            rows = cols == c
-            if 2 * c + 1 >= w:
-                out[rows] = v[rows].max(axis=1, keepdims=True) > 0
-            else:
-                out[rows] = maximum_filter1d(v[rows], size=2 * c + 1, axis=1, mode="wrap") > 0
-        return out
+        return _within_box(np.ascontiguousarray(knows, np.bool_), int(reach), cols.astype(np.int64))
 
     def _far_known(self, state, tech, known, usable, idx):
         """For the peopled cells `idx`: the technologies someone within tech_contact_km over

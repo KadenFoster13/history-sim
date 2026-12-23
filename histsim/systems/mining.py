@@ -20,6 +20,7 @@ Mines
 """
 import numpy as np
 
+from ..core.rng import draws_at
 from ..core.simulation import System
 from .geo import cell_area_km2
 
@@ -119,13 +120,13 @@ class Mining(System):
                 seekers = settled
             unfound = (rich > 0) & ((found & bit) == 0) & (seekers > 0)
             if unfound.any():
-                speed = np.where(prospected(finder), cfg.mine_craft_finds, plain) if finder else plain
-                rate = np.clip(rich / full, 0, 1) * seekers * speed / getattr(cfg, f"find_{r}_years")
-                p = np.where(unfound, 1 - np.exp(-rate * dt), 0)
-                hit = self.rng.random(p.shape) < p
-                if hit.any():
-                    found[hit] |= bit
-                    new.append((r, np.flatnonzero(hit.ravel())))
+                at = np.flatnonzero(unfound)     # (worked out, and drawn for, only there)
+                speed = np.where(prospected(finder).ravel()[at], cfg.mine_craft_finds, plain) if finder else plain
+                rate = np.clip(rich.ravel()[at] / full, 0, 1) * seekers.ravel()[at] * speed / getattr(cfg, f"find_{r}_years")
+                hit = at[draws_at(self.rng, pop.size, at) < 1 - np.exp(-rate * dt)]
+                if len(hit):
+                    found.ravel()[hit] |= bit
+                    new.append((r, hit))
         if new:
             self._tell(state, new)
         self._feed_needs(state, found)
@@ -141,10 +142,11 @@ class Mining(System):
             self.worked_mask[r] = worked & (people > 0)
             if not worked.any():
                 continue
-            work = np.where(worked, people, 0)
-            v = value * (1 + cfg.mine_coin_value * coins) if r in ("gold", "silver") else value
-            mines += (v * np.clip(rich / full, 0, 1) * work).astype(np.float32)
-            rich *= np.exp(-dt * work / cfg.mine_life_years).astype(np.float32)
+            at = np.flatnonzero(worked)
+            work, ore = people.ravel()[at], rich.ravel()[at]
+            v = value * (1 + cfg.mine_coin_value * coins.ravel()[at]) if r in ("gold", "silver") else value
+            mines.ravel()[at] += (v * np.clip(ore / full, 0, 1) * work).astype(np.float32)
+            rich.ravel()[at] = ore * np.exp(-dt * work / cfg.mine_life_years).astype(np.float32)
 
     def _feed_needs(self, state, found):
         """Hand the technology system the ore its people have found (within reach)."""

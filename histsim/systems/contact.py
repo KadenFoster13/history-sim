@@ -34,21 +34,33 @@ def cost_reach(src, cost, limit):
     dy = np.array([-1, -1, -1, 0, 0, 1, 1, 1])
     dx = np.array([-1, 0, 1, -1, 1, -1, 0, 1])
     ln = np.array([1.414, 1.0, 1.414, 1.0, 1.0, 1.414, 1.0, 1.414])
+    live = np.zeros(h + 2, np.bool_)         # rows (from 1) with a cell within the limit
+    for y in range(h):
+        live[y + 1] = src[y].any()
     for sweep in range(4):
+        changed = False
         fwd = sweep % 2 == 0
         for yy in range(h):
             y = yy if fwd else h - 1 - yy
+            if not (live[y] or live[y + 1] or live[y + 2]):
+                continue
             for xx in range(w):
                 x = xx if fwd else w - 1 - xx
                 c = cost[y, x]
                 if not np.isfinite(c):
                     continue
-                best = d[y, x]
+                best = was = d[y, x]
+                if was == 0.0:
+                    continue
                 for k in range(8):
                     ny = y + dy[k]
                     if ny < 0 or ny >= h:
                         continue
-                    nx = (x + dx[k]) % w
+                    nx = x + dx[k]
+                    if nx < 0:
+                        nx += w
+                    elif nx >= w:
+                        nx -= w
                     v = d[ny, nx]
                     if v > limit:
                         continue
@@ -58,5 +70,11 @@ def cost_reach(src, cost, limit):
                     t = v + ln[k] * 0.5 * (c + nc)
                     if t < best:
                         best = t
-                d[y, x] = best
+                if best < was:
+                    d[y, x] = best
+                    changed = True
+                    if best <= limit:
+                        live[y + 1] = True
+        if not changed:          # settled: further sweeps would change nothing
+            break
     return d <= limit

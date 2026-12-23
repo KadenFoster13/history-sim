@@ -463,7 +463,13 @@ class Rulers(System):
         used = self._names_used.setdefault(sid, {})
         h = int(self.house[sid])
         # Houses reuse their names (Louis, Henry): an heir often takes one already borne.
-        house_names = [r["base"] for r in self.records[1:] if r and r["dynasty"] == h][-6:] if h else []
+        if getattr(self, "_borne_of", None) is not self.records:
+            self._borne_of, self._borne, self._borne_seen = self.records, {}, 1
+        for r in self.records[self._borne_seen:]:
+            if r:
+                self._borne.setdefault(r["dynasty"], []).append(r)
+        self._borne_seen = len(self.records)
+        house_names = [r["base"] for r in self._borne.get(h, [])[-6:]] if h else []
         if house_names and self.rng.random() < self.cfg.name_reuse:
             base = house_names[int(self.rng.integers(len(house_names)))]
         else:

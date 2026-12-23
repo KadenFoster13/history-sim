@@ -236,10 +236,49 @@ def _within_kernel(sums, where, half, reach, near):
                     break
 
 
+@njit(cache=True)
+def _carry_pressure(near, ew, ns, steps):
+    """Pressure passed to the four neighbours, fading by `ew` and `ns`, for up to `steps` rounds:
+    each round starts from the last round's values (longitude wraps)."""
+    h, w = near.shape
+    p, q = near.copy(), near.copy()
+    # Rows a value could have changed in last round: only they and their neighbours can change.
+    busy = np.ones(h, np.bool_)
+    for _ in range(steps):
+        moved = np.zeros(h, np.bool_)
+        for y in range(h):
+            if not (busy[y] or (y > 0 and busy[y - 1]) or (y < h - 1 and busy[y + 1])):
+                for x in range(w):
+                    q[y, x] = p[y, x]
+                continue
+            up, down = max(y - 1, 0), min(y + 1, h - 1)
+            now, above, below, e, n, then = p[y], p[up], p[down], ew[y], ns[y], q[y]
+            for x in (0, w - 1):
+                side = max(now[x - 1 if x > 0 else w - 1], now[x + 1 if x < w - 1 else 0]) * e[x]
+                then[x] = max(max(max(side, above[x] * n[x]), below[x] * n[x]), now[x])
+            for x in range(1, w - 1):            # (plain choices, so the compiler can do 8 at once)
+                side = now[x - 1] if now[x - 1] > now[x + 1] else now[x + 1]
+                side = side * e[x]
+                pole = above[x] if above[x] > below[x] else below[x]
+                pole = pole * n[x]
+                best = side if side > pole else pole
+                then[x] = best if best > now[x] else now[x]
+            count = 0
+            for x in range(w):
+                count += then[x] != now[x]
+            moved[y] = count > 0
+        p, q = q, p
+        busy = moved
+        if not moved.any():
+            break
+    return p
+
+
 @njit(cache=True, parallel=True)
 def _ceiling_kernel(tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood, flood_dry, slope,
-                    stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts, out):
-    for i in prange(out.shape[0]):
+                    stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts, at, out):
+    for k in prange(at.shape[0]):
+        i = at[k]
         out[i] = _ceiling_cell(i, tech, has_tech, bits, tamed, wet, suit_wet, irrigable, dryness, canal_dry, flood, flood_dry,
                                slope, stream, heavy, arable_eff, works, lakeside, dry_rain, tank, consts)
 
@@ -966,17 +1005,7 @@ class Farming(System):
         ns = np.exp(-g.km_per_px / np.maximum(reach, 1e-3))
         ew = np.where(reach > 0, ew, 0).astype(np.float32)
         ns = np.where(reach > 0, ns, 0).astype(np.float32)
-        p = near.copy()
-        steps = int(3 * km / g.km_per_px) + 1
-        for _ in range(steps):
-            q = np.maximum(np.roll(p, 1, axis=1), np.roll(p, -1, axis=1)) * ew
-            q = np.maximum(q, np.vstack([p[:1], p[:-1]]) * ns)
-            q = np.maximum(q, np.vstack([p[1:], p[-1:]]) * ns)
-            q = np.maximum(p, q)
-            if np.array_equal(q, p):
-                break
-            p = q
-        return p
+        return _carry_pressure(np.ascontiguousarray(near, np.float32), ew, ns, int(3 * km / g.km_per_px) + 1)
 
     def _raid_now(self, shape):
         """Share of the farmland's yield raids leave (1 = none), as last worked out."""
@@ -1059,15 +1088,18 @@ class Farming(System):
         from ..tech import bit
         return (tech & np.uint64(bit(key))) != 0
 
-    def ceiling(self, state):
+    def ceiling(self, state, only=None):
         """The most each cell's farmland can be intensified (x what it feeds unintensified):
         rain-fed fields up to `hoe_ceiling` with hoe and fallow, a rung more with each method
         farmers know (the plough, manuring, iron tools, the heavy plough, field rotation);
         floodplains, and dry irrigable land where canals are dug, up to `irrigated_ceiling`;
         more for rice-like paddies; less on poor or steep land (terraces halve that).
-        (Worked out cell by cell in `_ceiling_cell`, shared with `capacity`.)"""
+        (Worked out cell by cell in `_ceiling_cell`, shared with `capacity`.) With `only` (a
+        mask), just for those cells; the rest are left 0."""
         out = np.zeros(state.shape, np.float32)
-        _ceiling_kernel(*self._ceiling_inputs(state), out.ravel())
+        at = np.arange(out.size) if only is None else np.flatnonzero(only)
+        if len(at):
+            _ceiling_kernel(*self._ceiling_inputs(state), at, out.ravel())
         return out
 
     def _ceiling_inputs(self, state):
@@ -1193,15 +1225,17 @@ class Farming(System):
         marsh = self._undrain > 1.001
         if not marsh.any():
             return
-        pop = state.cells["population"]
-        farmed = (state.cells["subsistence"] == FARMING) & (pop > 0) & marsh
+        at = np.flatnonzero(marsh)           # (worked out only where there is marsh)
+        whole, drained = drained, drained.ravel()[at]
+        pop, cap = state.cells["population"].ravel()[at], cap.ravel()[at]
+        farmed = (state.cells["subsistence"].ravel()[at] == FARMING) & (pop > 0)
         pressure = np.where(cap > 0, pop / np.maximum(cap, 1e-6), 0)
         filling = np.clip((pressure - cfg.intensify_pressure) / 0.1 + 0.5, 0, 1)
-        works = 1 + cfg.drain_works * self._works(state)
+        works = 1 + cfg.drain_works * self._works(state).ravel()[at]
         village = cfg.drain_village
         sheds = state.tables.get("foodsheds")
-        pull = (np.zeros(state.shape, np.float32) if sheds is None or cfg.drain_market_years <= 0
-                else sheds.grain_pull)
+        pull = (np.zeros(len(at), np.float32) if sheds is None or cfg.drain_market_years <= 0
+                else sheds.grain_pull.ravel()[at])
         # Villages: toward the village share, as crowded as they are.
         v_gain = np.where(farmed & (drained < village),
                           1 - np.exp(-dt * filling * works / cfg.drain_years), 0)
@@ -1217,10 +1251,10 @@ class Farming(System):
         above = np.maximum(new - village, 0)
         new = new - above * (1 - 0.5 ** (dt / cfg.drain_decay_years * unwanted))
         new = new * 0.5 ** (dt / cfg.drain_decay_years * slack)
-        new = np.where(marsh, new, 0).astype(np.float32)
+        new = new.astype(np.float32)
         if np.abs(new - drained).max() > 1e-4:
             self._drain_version = getattr(self, "_drain_version", 0) + 1
-        drained[...] = new
+        whole.ravel()[at] = new
 
     def _paddy_share(self, state):
         """Share of each cell's farmland in paddies (0..1): where farmers grow the rice-like
@@ -1236,9 +1270,12 @@ class Farming(System):
             terraces = self.knows(state, "terraces")
         else:
             terraces = np.ones(state.shape, bool)
-        level = np.clip(1 - self.slope / np.where(terraces, 20.0, 10.0), 0, 1)
-        return np.where(rice, level * np.clip(self.suit[self.wet_grain], 0, 1) * self._paddies(state),
-                        0).astype(np.float32)
+        at = np.flatnonzero(rice)            # (worked out only where the rice is)
+        built = self._paddies(state)
+        level = np.clip(1 - self.slope.ravel()[at] / np.where(terraces.ravel()[at], 20.0, 10.0), 0, 1)
+        out.ravel()[at] = (level * np.clip(self.suit[self.wet_grain].ravel()[at], 0, 1)
+                           * (built if np.ndim(built) == 0 else built.ravel()[at])).astype(np.float32)
+        return out
 
     def _paddies(self, state):
         """Share of each cell's level rice land built into paddies: 1, or the paddies layer."""
@@ -1280,7 +1317,7 @@ class Farming(System):
         # How hard the land is worked, in absolute terms (x what new farmland feeds, against
         # `soil_work_ref`), not as a share of what the farmers' methods allow: hoe and long
         # fallow at their limit barely wear the soil.
-        worked = (self.ceiling(state) - 1) * intensity / cfg.soil_work_ref
+        worked = (self.ceiling(state, farmed) - 1) * intensity / cfg.soil_work_ref
         work = np.where(farmed, np.clip((worked - cfg.soil_work_from) / (1 - cfg.soil_work_from), 0, 1), 0)
         keep = np.clip(getattr(self, "_flood_now", self.flood) / 0.4, 0, 1)            # silt each year
         keep = np.maximum(keep, self.volcanic)                                          # or fresh ash
@@ -1375,10 +1412,10 @@ class Farming(System):
         changed = (tech != last[0]) | (tamed != last[1])
         if not changed.any():
             return
-        new = self.ceiling(state)
+        new = self.ceiling(state, changed)
         state.cells["tech"], state.cells["tamed"] = last
         try:
-            old = self.ceiling(state)
+            old = self.ceiling(state, changed)
         finally:
             state.cells["tech"], state.cells["tamed"] = tech, tamed
         up = changed & (new > old) & (new > 1)
